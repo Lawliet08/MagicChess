@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#FF09070F">
 
-    <com.magicchess.ui.MagicBackgroundView
-        android:id="@+id/background"
+    <com.magicchess.arena.ArenaView
+        android:id="@+id/arena"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
@@ -17,111 +18,151 @@
         android:paddingEnd="8dp"
         android:paddingBottom="8dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="56dp"
-            android:fontFamily="serif"
-            android:gravity="center"
-            android:shadowColor="#FFFF9A3C"
-            android:shadowRadius="12"
-            android:text="Magic Chess"
-            android:textColor="@color/gold_light"
-            android:textSize="26sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:fontFamily="serif"
-            android:gravity="center"
-            android:textColor="@color/parchment"
-            android:textSize="18sp"
-            android:textStyle="italic" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp">
+            android:background="@drawable/hud_top"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="6dp">
+
             <TextView
-                android:id="@+id/topName"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="serif"
-                android:textColor="#FFCDB98A"
-                android:textSize="13sp" />
+                android:gravity="center"
+                android:shadowColor="#FFFF9A3C"
+                android:shadowRadius="12"
+                android:text="Magic Chess"
+                android:textColor="@color/gold_light"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
             <TextView
-                android:id="@+id/topTray"
-                android:layout_width="0dp"
+                android:id="@+id/status"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="end"
-                android:maxLines="1"
+                android:layout_marginBottom="4dp"
+                android:fontFamily="serif"
+                android:gravity="center"
                 android:shadowColor="#FF000000"
-                android:shadowRadius="4"
-                android:textSize="18sp" />
+                android:shadowRadius="6"
+                android:textColor="@color/parchment"
+                android:textSize="17sp"
+                android:textStyle="italic" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:id="@+id/topName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:shadowColor="#FF000000"
+                    android:shadowRadius="4"
+                    android:textColor="#FFCDB98A"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/topTray"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:shadowColor="#FF000000"
+                    android:shadowRadius="4"
+                    android:textSize="17sp" />
+            </LinearLayout>
         </LinearLayout>
 
-        <com.magicchess.ui.ChessView
-            android:id="@+id/board"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp">
             <TextView
-                android:id="@+id/bottomName"
+                android:id="@+id/banner"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="24dp"
+                android:alpha="0"
                 android:fontFamily="serif"
-                android:textColor="#FFCDB98A"
-                android:textSize="13sp" />
-            <TextView
-                android:id="@+id/bottomTray"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="end"
-                android:maxLines="1"
-                android:shadowColor="#FF000000"
-                android:shadowRadius="4"
-                android:textSize="18sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/moveLog"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:layout_marginBottom="8dp"
-            android:ellipsize="start"
-            android:fontFamily="serif"
-            android:gravity="center"
-            android:maxLines="2"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:textColor="#BBCDB98A"
-            android:textSize="13sp" />
+                android:gravity="center"
+                android:shadowColor="#FFFF6A00"
+                android:shadowRadius="20"
+                android:textColor="#FFFFE7A0"
+                android:textSize="26sp"
+                android:textStyle="bold|italic" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <Button android:id="@+id/btnUndo" style="@style/MagicToggle" android:text="↶ Undo" />
-            <Button android:id="@+id/btnNew" style="@style/MagicToggle" android:text="✦ New" />
-            <Button android:id="@+id/btnSound" style="@style/MagicToggle" android:text="♪ On" />
-            <Button android:id="@+id/btnMenu" style="@style/MagicToggle" android:text="Menu" />
+            android:background="@drawable/hud_bottom"
+            android:orientation="vertical"
+            android:paddingTop="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:id="@+id/bottomName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:shadowColor="#FF000000"
+                    android:shadowRadius="4"
+                    android:textColor="#FFCDB98A"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/bottomTray"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:shadowColor="#FF000000"
+                    android:shadowRadius="4"
+                    android:textSize="17sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/moveLog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="6dp"
+                android:ellipsize="start"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:maxLines="2"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:shadowColor="#FF000000"
+                android:shadowRadius="4"
+                android:textColor="#CCCDB98A"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button android:id="@+id/btnUndo" style="@style/MagicToggle" android:text="↶ Undo" />
+                <Button android:id="@+id/btnNew" style="@style/MagicToggle" android:text="✦ New" />
+                <Button android:id="@+id/btnView" style="@style/MagicToggle" android:text="⟲ View" />
+                <Button android:id="@+id/btnSound" style="@style/MagicToggle" android:text="♪ On" />
+                <Button android:id="@+id/btnMenu" style="@style/MagicToggle" android:text="Menu" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

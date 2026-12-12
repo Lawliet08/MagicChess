@@ -3,26 +3,30 @@ package com.magicchess.ui
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.magicchess.arena.Sfx
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Small synthesized sound effects so the app needs no audio assets. */
+/** Synthesized battle sounds, so the app ships no audio assets. */
 class SoundFx {
-    enum class Fx { MOVE, CAPTURE, CHECK, VICTORY, SELECT }
-
     var enabled = true
     private val rate = 22050
-    private val tracks = HashMap<Fx, AudioTrack>()
+    private val tracks = HashMap<Sfx, AudioTrack>()
 
     init {
         try {
-            tracks[Fx.MOVE] = build(stoneThunk())
-            tracks[Fx.CAPTURE] = build(shatter())
-            tracks[Fx.CHECK] = build(chime(floatArrayOf(659f, 988f), 0.55f))
-            tracks[Fx.VICTORY] = build(arpeggio())
-            tracks[Fx.SELECT] = build(chime(floatArrayOf(1568f), 0.12f, 0.18f))
+            tracks[Sfx.MOVE] = build(stoneGrind())
+            tracks[Sfx.STOMP] = build(stomp())
+            tracks[Sfx.SWING] = build(whoosh())
+            tracks[Sfx.SHATTER] = build(shatter())
+            tracks[Sfx.BOLT] = build(bolt())
+            tracks[Sfx.CHECK] = build(chime(floatArrayOf(659f, 988f), 0.6f))
+            tracks[Sfx.VICTORY] = build(chime(floatArrayOf(523f, 659f, 784f, 1047f, 1319f), 1.6f, 0.6f))
+            tracks[Sfx.SELECT] = build(chime(floatArrayOf(1568f), 0.12f, 0.15f))
+            tracks[Sfx.TRANSFORM] = build(chime(floatArrayOf(784f, 1175f, 1568f, 2093f), 1.0f, 0.4f))
         } catch (_: Throwable) {
             // Audio unavailable: stay silent.
         }
@@ -44,7 +48,7 @@ class SoundFx {
         return track
     }
 
-    fun play(fx: Fx) {
+    fun play(fx: Sfx) {
         if (!enabled) return
         val t = tracks[fx] ?: return
         try {
@@ -62,35 +66,78 @@ class SoundFx {
 
     private fun toPcm(buf: FloatArray, gain: Float): ShortArray {
         var peak = 0.0001f
-        for (v in buf) if (kotlin.math.abs(v) > peak) peak = kotlin.math.abs(v)
+        for (v in buf) if (abs(v) > peak) peak = abs(v)
         return ShortArray(buf.size) { (buf[it] / peak * gain * Short.MAX_VALUE).toInt().toShort() }
     }
 
-    private fun stoneThunk(): ShortArray {
-        val n = (rate * 0.18).toInt()
+    private fun noise() = Random.nextFloat() * 2 - 1
+
+    /** Heavy stone sliding over stone. */
+    private fun stoneGrind(): ShortArray {
+        val n = (rate * 0.55).toInt()
+        val b = FloatArray(n)
+        var lp = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            lp += (noise() - lp) * 0.08f
+            val env = (t / 0.06f).coerceAtMost(1f) * exp(-t * 3.5f)
+            val rumble = sin(2 * PI * 55 * t).toFloat() * 0.4f
+            b[i] = (lp * 3f + rumble * (0.5f + 0.5f * sin(2 * PI * 9 * t).toFloat())) * env
+        }
+        return toPcm(b, 0.45f)
+    }
+
+    private fun stomp(): ShortArray {
+        val n = (rate * 0.4).toInt()
         val b = FloatArray(n)
         for (i in 0 until n) {
             val t = i.toFloat() / rate
-            val env = exp(-t * 28f)
-            b[i] = (sin(2 * PI * 140 * t).toFloat() * 0.8f + sin(2 * PI * 310 * t).toFloat() * 0.3f +
-                (Random.nextFloat() * 2 - 1) * 0.35f * exp(-t * 80f)) * env
+            b[i] = sin(2 * PI * (70 - 30 * t) * t).toFloat() * exp(-t * 10f) + noise() * 0.4f * exp(-t * 40f)
         }
-        return toPcm(b, 0.55f)
+        return toPcm(b, 0.7f)
+    }
+
+    private fun whoosh(): ShortArray {
+        val n = (rate * 0.3).toInt()
+        val b = FloatArray(n)
+        var lp = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            val k = 0.03f + 0.3f * (t / 0.3f)
+            lp += (noise() - lp) * k
+            val env = sin(PI * t / 0.3).toFloat()
+            b[i] = lp * env * env
+        }
+        return toPcm(b, 0.5f)
     }
 
     private fun shatter(): ShortArray {
-        val n = (rate * 0.7).toInt()
+        val n = (rate * 1.1).toInt()
         val b = FloatArray(n)
+        var lp = 0f
         for (i in 0 until n) {
             val t = i.toFloat() / rate
-            val crack = (Random.nextFloat() * 2 - 1) * exp(-t * 14f)
-            val boom = sin(2 * PI * (90 - 40 * t) * t).toFloat() * exp(-t * 6f)
-            // descending sparkle
-            val f = 2400 - 1600 * t
-            val sparkle = sin(2 * PI * f * t).toFloat() * 0.25f * exp(-t * 4f)
-            b[i] = crack * 0.6f + boom * 0.8f + sparkle
+            val crack = noise() * exp(-t * 9f)
+            lp += (noise() - lp) * 0.05f
+            val rubble = lp * 2.5f * exp(-t * 2.5f) * (0.6f + 0.4f * (if (Random.nextFloat() < 0.002f) 3f else 1f))
+            val boom = sin(2 * PI * (80 - 45 * t) * t).toFloat() * exp(-t * 4.5f)
+            val chips = if (Random.nextFloat() < 0.004f * exp(-t * 2f)) noise() * 2f else 0f
+            b[i] = crack * 0.7f + rubble + boom * 0.9f + chips
         }
-        return toPcm(b, 0.7f)
+        return toPcm(b, 0.85f)
+    }
+
+    private fun bolt(): ShortArray {
+        val n = (rate * 0.6).toInt()
+        val b = FloatArray(n)
+        var phase = 0.0
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            val f = 300 + 1400 * t + 80 * sin(2 * PI * 30 * t)
+            phase += 2 * PI * f / rate
+            b[i] = (sin(phase).toFloat() * 0.6f + noise() * 0.3f) * exp(-t * 3f) * (t / 0.03f).coerceAtMost(1f)
+        }
+        return toPcm(b, 0.5f)
     }
 
     private fun chime(freqs: FloatArray, dur: Float, gain: Float = 0.5f): ShortArray {
@@ -100,17 +147,14 @@ class SoundFx {
             val t = i.toFloat() / rate
             var v = 0f
             freqs.forEachIndexed { k, f ->
-                val start = k * 0.08f
+                val start = k * 0.09f
                 if (t >= start) {
                     val tt = t - start
-                    v += (sin(2 * PI * f * tt).toFloat() + 0.3f * sin(2 * PI * f * 2.01 * tt).toFloat()) * exp(-tt * 7f)
+                    v += (sin(2 * PI * f * tt).toFloat() + 0.3f * sin(2 * PI * f * 2.01 * tt).toFloat()) * exp(-tt * 6f)
                 }
             }
             b[i] = v
         }
         return toPcm(b, gain)
     }
-
-    private fun arpeggio(): ShortArray =
-        chime(floatArrayOf(523f, 659f, 784f, 1047f, 1319f), 1.4f, 0.55f)
 }

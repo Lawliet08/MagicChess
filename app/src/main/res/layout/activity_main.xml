@@ -40,7 +40,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="20dp"
                 android:fontFamily="serif"
-                android:text="✦ A Duel of Enchanted Pieces ✦"
+                android:text="✦ Living Stone Armies at War ✦"
                 android:textColor="#FFCDB98A"
                 android:textSize="16sp"
                 android:textStyle="italic" />
@@ -56,7 +56,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="serif"
-                    android:text="Challenge the Enchanted Board"
+                    android:text="Battle the Enchanted Army"
                     android:textColor="@color/gold_light"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -89,7 +89,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="Begin the Duel"
+                    android:text="Begin the Battle"
                     android:textSize="18sp" />
             </LinearLayout>
 
@@ -99,7 +99,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
-                android:text="Wizard vs Wizard  ·  Pass &amp; Play"
+                android:text="Army vs Army  ·  Pass &amp; Play"
                 android:textSize="17sp" />
 
             <TextView
@@ -108,7 +108,7 @@
                 android:layout_marginTop="28dp"
                 android:fontFamily="serif"
                 android:gravity="center"
-                android:text="Tap a piece to awaken it, then tap a glowing square.&#10;Captured pieces shatter in a burst of spellfire."
+                android:text="Command living stone statues. Every capture is a battle:&#10;the attacker strikes and its foe shatters into rubble."
                 android:textColor="#99CDB98A"
                 android:textSize="13sp"
                 android:textStyle="italic" />
