@@ -1,0 +1,65 @@
+package com.magicchess.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EngineTest {
+    @Test
+    fun perftInitialPosition() {
+        val p = Position.initial()
+        assertEquals(20L, p.perft(1))
+        assertEquals(400L, p.perft(2))
+        assertEquals(8902L, p.perft(3))
+        assertEquals(197281L, p.perft(4))
+    }
+
+    @Test
+    fun perftKiwipete() {
+        // r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -
+        val rows = listOf("r3k2r", "p1ppqpb1", "bn2pnp1", "3PN3", "1p2P3", "2N2Q1p", "PPPBBPPP", "R3K2R")
+        val b = IntArray(64)
+        val map = mapOf('p' to 1, 'n' to 2, 'b' to 3, 'r' to 4, 'q' to 5, 'k' to 6)
+        rows.forEachIndexed { i, row ->
+            val rank = 7 - i
+            var f = 0
+            for (ch in row) {
+                if (ch.isDigit()) f += ch - '0'
+                else { val v = map[ch.lowercaseChar()]!!; b[rank * 8 + f] = if (ch.isUpperCase()) v else -v; f++ }
+            }
+        }
+        val p = Position(b, Piece.WHITE, 15, -1, 0, 1)
+        assertEquals(48L, p.perft(1))
+        assertEquals(2039L, p.perft(2))
+        assertEquals(97862L, p.perft(3))
+    }
+
+    @Test
+    fun foolsMateDetected() {
+        val g = Game()
+        fun mv(a: String, b: String) {
+            val from = (a[0] - 'a') + (a[1] - '1') * 8
+            val to = (b[0] - 'a') + (b[1] - '1') * 8
+            g.play(g.pos.legalMoves().first { it.from == from && it.to == to })
+        }
+        mv("f2", "f3"); mv("e7", "e5"); mv("g2", "g4"); mv("d8", "h4")
+        assertEquals(GameStatus.CHECKMATE, g.status())
+        assertEquals("Qh4#", g.describe(3))
+    }
+
+    @Test
+    fun aiFindsMateInOne() {
+        val g = Game()
+        fun mv(a: String, b: String) {
+            val from = (a[0] - 'a') + (a[1] - '1') * 8
+            val to = (b[0] - 'a') + (b[1] - '1') * 8
+            g.play(g.pos.legalMoves().first { it.from == from && it.to == to })
+        }
+        mv("f2", "f3"); mv("e7", "e5"); mv("g2", "g4")
+        val m = ChessAI.forLevel(2).bestMove(g.pos)
+        assertNotNull(m)
+        assertEquals("d8h4", m!!.uci())
+        assertTrue(ChessAI.forLevel(0).bestMove(g.pos) != null)
+    }
+}

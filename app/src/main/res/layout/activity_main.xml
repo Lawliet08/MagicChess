@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.magicchess.ui.MagicBackgroundView
+        android:id="@+id/background"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:paddingTop="96dp"
+            android:paddingBottom="24dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:shadowColor="#FFFF9A3C"
+                android:shadowRadius="18"
+                android:text="Magic Chess"
+                android:textColor="@color/gold_light"
+                android:textSize="46sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                android:fontFamily="serif"
+                android:text="✦ A Duel of Enchanted Pieces ✦"
+                android:textColor="#FFCDB98A"
+                android:textSize="16sp"
+                android:textStyle="italic" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:text="Challenge the Enchanted Board"
+                    android:textColor="@color/gold_light"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+
+                <TextView style="@style/SectionLabel" android:text="Its power" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <Button android:id="@+id/lvlApprentice" style="@style/MagicToggle" android:text="Apprentice" />
+                    <Button android:id="@+id/lvlAdept" style="@style/MagicToggle" android:text="Adept" />
+                    <Button android:id="@+id/lvlArchmage" style="@style/MagicToggle" android:text="Archmage" />
+                </LinearLayout>
+
+                <TextView style="@style/SectionLabel" android:text="Your pieces" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <Button android:id="@+id/sideWhite" style="@style/MagicToggle" android:text="♔ White" />
+                    <Button android:id="@+id/sideRandom" style="@style/MagicToggle" android:text="✦ Fate" />
+                    <Button android:id="@+id/sideBlack" style="@style/MagicToggle" android:text="♚ Black" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnDuelAi"
+                    style="@style/MagicButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Begin the Duel"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnDuelFriend"
+                style="@style/MagicButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:text="Wizard vs Wizard  ·  Pass &amp; Play"
+                android:textSize="17sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:text="Tap a piece to awaken it, then tap a glowing square.&#10;Captured pieces shatter in a burst of spellfire."
+                android:textColor="#99CDB98A"
+                android:textSize="13sp"
+                android:textStyle="italic" />
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>
