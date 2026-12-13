@@ -184,6 +184,7 @@ class Scene(var listener: SceneListener) {
 
     companion object {
         private const val DEFAULT_PITCH = 0.8f
+        private const val TOP_PITCH = 1.38f
         /** Fractions of a statue's body height the battle camera wants to see: legs and chest. */
         private val AIMS = floatArrayOf(0.3f, 0.65f)
         private val FILES = mapOf(
@@ -366,6 +367,12 @@ class Scene(var listener: SceneListener) {
         shadowStale = true
     }
 
+    /**
+     * A still board seen from above, White at the bottom, for two players sharing a phone. The game
+     * keeps the camera on White's side; battle close-ups return to this view.
+     */
+    var overhead = false
+
     fun setCameraSide(color: Int) {
         resetCamera(color)
         camYaw = camYawTarget
@@ -373,8 +380,15 @@ class Scene(var listener: SceneListener) {
 
     fun resetCamera(color: Int) {
         camYawTarget = if (color == Piece.WHITE) 0f else PIF
-        camPitch = DEFAULT_PITCH
+        camPitch = if (overhead) TOP_PITCH else DEFAULT_PITCH
         zoom = 1f
+    }
+
+    /** Battery saver: renders about a megapixel with 2x multisampling instead of 1.7 with 4x. */
+    fun setBatterySaver(on: Boolean) {
+        if (r.lean == on) return
+        r.lean = on
+        if (glReady) resize(viewW, viewH)
     }
 
     fun orbit(dYaw: Float, dPitch: Float) {

@@ -179,6 +179,13 @@ fun main(args: Array<String>) {
         step(0.5f)
     }
 
+    if ("saver" in which) scene.setBatterySaver(true)
+    if ("top" in which) {
+        // the still view from above for two players; scenarios named with it start from it too
+        scene.overhead = true
+        setup(Position.initial()); shot("top_start")
+        setup(fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w")); shot("top_mid")
+    }
     if ("overview" in which || "land" in which) {
         val p = Position.initial()
         setup(p)

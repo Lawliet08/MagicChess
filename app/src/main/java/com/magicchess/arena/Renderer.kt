@@ -90,6 +90,9 @@ class Renderer {
     companion object {
         const val MAX_SPRITES = 6000
         const val SHADOW_SIZE = 2048
+        private val DEPTH_ONLY = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
+        private val COLOR_ONLY = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
+        private val WINDOW_COLOR = intArrayOf(GLES30.GL_COLOR)
     }
 
     fun init() {
@@ -161,12 +164,15 @@ class Renderer {
         }
     }
 
+    /** Battery saver: about a megapixel inside with 2x multisampling, instead of 1.7 with 4x. */
+    var lean = false
+
     fun resize(sw: Int, sh: Int) {
         screenW = max(1, sw); screenH = max(1, sh)
-        // keep the internal resolution near 1.7 megapixels
+        // keep the internal resolution near 1.7 megapixels (1 in battery saver)
         val px = screenW.toFloat() * screenH
-        renderScale = min(1f, sqrt(1.7e6f / px))
-        samples = min(4, maxSamples)
+        renderScale = min(1f, sqrt((if (lean) 1.0e6f else 1.7e6f) / px))
+        samples = min(if (lean) 2 else 4, maxSamples)
         allocate()
     }
 
@@ -359,6 +365,9 @@ class Renderer {
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
         val st = sceneTarget!!
+        // The depth buffer is finished with. Discarding it here, while the main pass is still bound, keeps a
+        // tiled mobile GPU from writing it out to memory, which costs power on every frame.
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, DEPTH_ONLY, 0)
         msaa?.let {
             GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, it.fbo)
             GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, st.fbo)
@@ -367,8 +376,11 @@ class Renderer {
                 intArrayOf(GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_DEPTH_ATTACHMENT), 0)
         }
         // bloom: threshold, blur down, accumulate up
+        // Passes that overwrite a whole target discard its old contents first, so the GPU doesn't read
+        // them back in. The upsampling passes add onto what is there, so they keep it.
         val b0 = bloom[0]
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, b0.fbo)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, COLOR_ONLY, 0)
         GLES30.glViewport(0, 0, b0.w, b0.h)
         prefilter.use()
         prefilter.i("uSrc", 0)
@@ -383,6 +395,7 @@ class Renderer {
         for (i in 1 until bloom.size) {
             val src = bloom[i - 1]; val dst = bloom[i]
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, dst.fbo)
+            GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, COLOR_ONLY, 0)
             GLES30.glViewport(0, 0, dst.w, dst.h)
             down.vec2("uTexel", 1f / src.w, 1f / src.h)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src.tex)
@@ -404,6 +417,7 @@ class Renderer {
         GLES30.glDisable(GLES30.GL_BLEND)
         // final grade to the screen
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, WINDOW_COLOR, 0)
         GLES30.glViewport(0, 0, screenW, screenH)
         composite.use()
         composite.i("uScene", 0)

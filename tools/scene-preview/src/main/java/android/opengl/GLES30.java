@@ -70,6 +70,7 @@ public class GLES30 {
     public static final int GL_RENDERBUFFER = 0x8D41;
     public static final int GL_COLOR_ATTACHMENT0 = 0x8CE0;
     public static final int GL_DEPTH_ATTACHMENT = 0x8D00;
+    public static final int GL_COLOR = 0x1800;
     public static final int GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
     public static final int GL_EXTENSIONS = 0x1F03;
     public static final int GL_MAX_SAMPLES = 0x8D57;

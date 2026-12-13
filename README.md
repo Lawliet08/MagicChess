@@ -55,7 +55,9 @@ crumbles while the winning army raises its weapons.
   The moonlight's shadow map is redrawn only when something moves, and 90–120 Hz screens are asked to
   run at 60 Hz. When Android reports that the phone is warming up (Android 10 and later), the game
   lowers those frame rates, then its multisampling, then its resolution. The computer player thinks at
-  background priority.
+  background priority. **Battery saver** in the menu goes further: fights run at 30 frames a second
+  and idle scenes at 12, and the picture is drawn at about one megapixel with 2x multisampling
+  instead of 1.7 megapixels with 4x.
 - **Battle camera**: frames every duel over the fighter's shoulder. It picks the angle that keeps both
   statues on screen and not hidden behind the others, and brings the camera in close for promotions and
   checkmate.
@@ -70,7 +72,8 @@ crumbles while the winning army raises its weapons.
   Champion. The lowest levels miss recaptures and leave pieces hanging, as a new player does. The top
   levels search deep with a transposition table, null-move pruning and late-move reductions, and
   steer clear of repetitions when they're winning.
-- Two players on one phone, where the camera swings to the side to move.
+- Two players on one phone. The board either turns to face the side to move, or stays still in a top
+  view with White at the bottom.
 - A quiet HUD: each player's name lights up on their move, and only check and checkmate are announced.
   Undo, captured-piece trays with material balance, and a one-line move log.
 - Sounds synthesized in code: grinding stone, footsteps, sword swings, clashing steel, impacts,
@@ -115,7 +118,9 @@ sheet of every key pose (`poses=queen,king` for some pieces), `pair=knight/rook,
 strikes against the defender's guard, and `measure` prints each statue's height. `android` replays the order the app starts a
 game in (the board is set up before the 3D view exists, then the view is created and rebuilt), and
 `menu` renders the still used as the menu backdrop (`app/src/main/res/drawable-nodpi/menu_backdrop.webp`).
-`pacing` steps the scene at the rates the app draws it and prints the frame-rate tier through an idle
+`top` renders the still top view of two-player games, and scenarios named with it start from that
+view. `saver` renders with the battery saver's lighter settings. `pacing` steps the scene at the
+rates the app draws it and prints the frame-rate tier through an idle
 spell, a selection and five moves, four of them captures. It checks that the cached idle shadow map
 matches a fresh one, and that after each move the rubble comes to rest on the board and the scene
 returns to the idle rate.

@@ -118,6 +118,17 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     private var lastFrame = 0L
     private var lastInput = 0L
     private var thermalStatus = 0
+
+    /**
+     * Battery saver: the pacer keeps to the rates it uses on a warm phone (30, 20 and 12 frames a second),
+     * and the scene renders a lighter image (see [Scene.setBatterySaver]).
+     */
+    var batterySaver = false
+        set(on) {
+            field = on
+            scene.halfRate = on || thermalStatus >= 1
+            queueEvent { scene.setBatterySaver(on) }
+        }
     private val thermal = if (Build.VERSION.SDK_INT >= 29) ThermalWatch(ctx) { onThermal(it) } else null
 
     private val pacer = object : Choreographer.FrameCallback {
@@ -134,18 +145,18 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
     private fun targetFps(): Int {
         val quiet = SystemClock.uptimeMillis() - lastInput
-        val warm = thermalStatus >= 1 // PowerManager.THERMAL_STATUS_LIGHT
+        val slow = thermalStatus >= 1 || batterySaver // a warm phone (PowerManager.THERMAL_STATUS_LIGHT), or the saver
         return when {
-            scene.tier >= 2 || quiet < 1200 -> if (warm) 30 else 60
-            scene.tier == 1 -> if (warm) 20 else 30
+            scene.tier >= 2 || quiet < 1200 -> if (slow) 30 else 60
+            scene.tier == 1 -> if (slow) 20 else 30
             quiet > 45_000 -> 10
-            else -> if (warm) 12 else 20
+            else -> if (slow) 12 else 20
         }
     }
 
     private fun onThermal(status: Int) {
         thermalStatus = status
-        scene.halfRate = status >= 1
+        scene.halfRate = status >= 1 || batterySaver
         if (status >= 2) queueEvent { scene.coolDown(status) } // THERMAL_STATUS_MODERATE and above
     }
 

@@ -29,6 +29,10 @@ class GameActivity : Activity(), ArenaCallbacks {
         const val EXTRA_MODE_AI = "mode_ai"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_HUMAN = "human"
+        const val EXTRA_TOP_VIEW = "top_view"
+        // settings kept between games
+        const val PREF_SAVER = "saver"
+        const val PREF_TOP_VIEW = "top_view"
         private val GLYPH = arrayOf("", "♟︎", "♞︎", "♝︎", "♜︎", "♛︎", "♚︎")
         private val VALUE = intArrayOf(0, 1, 3, 3, 5, 9, 0)
         private const val WHITE_TRAY = 0xFFFFF4D6.toInt()
@@ -54,6 +58,8 @@ class GameActivity : Activity(), ArenaCallbacks {
     private var vsAi = true
     private var level = 2
     private var human = Piece.WHITE
+    // two players: the board stays still, seen from above, instead of turning to the side to move
+    private var fixedView = false
     private lateinit var ai: ChessAI
 
     private var game = Game()
@@ -70,6 +76,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         vsAi = intent.getBooleanExtra(EXTRA_MODE_AI, true)
         level = intent.getIntExtra(EXTRA_LEVEL, 2).coerceIn(0, ChessAI.LEVELS.size - 1)
         human = intent.getIntExtra(EXTRA_HUMAN, Piece.WHITE)
+        fixedView = !vsAi && intent.getBooleanExtra(EXTRA_TOP_VIEW, false)
         ai = ChessAI.forLevel(level)
 
         arena = findViewById(R.id.arena)
@@ -83,6 +90,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         arena.callbacks = this
 
         val prefs = getSharedPreferences("magicchess", Context.MODE_PRIVATE)
+        arena.batterySaver = prefs.getBoolean(PREF_SAVER, false)
         sfx.enabled = prefs.getBoolean("sound", true)
         updateSoundLabel()
 
@@ -122,7 +130,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         soundBtn.text = if (sfx.enabled) "Sound" else "Muted"
     }
 
-    private fun viewerSide() = if (vsAi) human else game.pos.side
+    private fun viewerSide() = if (vsAi) human else if (fixedView) Piece.WHITE else game.pos.side
 
     // ----------------------------------------------------------------- arena callbacks
 
@@ -212,7 +220,9 @@ class GameActivity : Activity(), ArenaCallbacks {
         targets = emptyList()
         val board = game.pos.board.copyOf()
         val side = if (vsAi) human else Piece.WHITE
+        val top = fixedView
         arena.run {
+            overhead = top
             setBoard(board)
             setCameraSide(side)
         }
@@ -261,7 +271,7 @@ class GameActivity : Activity(), ArenaCallbacks {
             sfx.play(Sfx.CHECK)
             showBanner("Check")
         }
-        if (!vsAi) {
+        if (!vsAi && !fixedView) {
             val side = game.pos.side
             arena.run { resetCamera(side) }
         }
@@ -300,7 +310,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         targets = emptyList()
         val board = game.pos.board.copyOf()
         arena.run { setBoard(board) }
-        if (!vsAi) {
+        if (!vsAi && !fixedView) {
             val side = game.pos.side
             arena.run { resetCamera(side) }
         }
