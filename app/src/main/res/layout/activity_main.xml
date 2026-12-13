@@ -1,49 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/page">
 
-    <com.magicchess.ui.MagicBackgroundView
-        android:id="@+id/background"
+    <!-- a still of the game's own board; it fades into the page colour at the bottom -->
+    <ImageView
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitStart"
+        android:src="@drawable/menu_backdrop" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:fitsSystemWindows="true"
-        android:fillViewport="true">
+        android:fillViewport="true"
+        android:fitsSystemWindows="true">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
             android:orientation="vertical"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:paddingTop="96dp"
-            android:paddingBottom="24dp">
+            android:paddingStart="20dp"
+            android:paddingTop="40dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
                 android:fontFamily="serif"
-                android:shadowColor="#FFFF9A3C"
-                android:shadowRadius="18"
-                android:text="Magic Chess"
+                android:shadowColor="#E6000000"
+                android:shadowDy="2"
+                android:shadowRadius="14"
+                android:text="@string/app_name"
                 android:textColor="@color/gold_light"
-                android:textSize="46sp"
+                android:textSize="44sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="20dp"
-                android:fontFamily="serif"
-                android:text="✦ Living Stone Armies at War ✦"
-                android:textColor="#FFCDB98A"
-                android:textSize="16sp"
-                android:textStyle="italic" />
+            <!-- keeps the statues in view on tall screens -->
+            <Space
+                android:layout_width="match_parent"
+                android:layout_height="120dp" />
+
+            <Space
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -55,63 +60,55 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="serif"
-                    android:text="Battle the Enchanted Army"
-                    android:textColor="@color/gold_light"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
+                    android:layout_marginStart="4dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Play vs Computer"
+                    android:textColor="@color/text"
+                    android:textSize="18sp" />
 
-                <TextView style="@style/SectionLabel" android:text="Its power" />
+                <TextView style="@style/SectionLabel" android:text="Difficulty" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
-                    <Button android:id="@+id/lvlApprentice" style="@style/MagicToggle" android:text="Apprentice" />
-                    <Button android:id="@+id/lvlAdept" style="@style/MagicToggle" android:text="Adept" />
-                    <Button android:id="@+id/lvlArchmage" style="@style/MagicToggle" android:text="Archmage" />
+                    <Button android:id="@+id/lvlEasy" style="@style/MenuToggle" android:text="Easy" />
+                    <Button android:id="@+id/lvlMedium" style="@style/MenuToggle" android:text="Medium" />
+                    <Button android:id="@+id/lvlHard" style="@style/MenuToggle" android:text="Hard" />
                 </LinearLayout>
 
-                <TextView style="@style/SectionLabel" android:text="Your pieces" />
+                <TextView style="@style/SectionLabel" android:text="Play as" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
-                    <Button android:id="@+id/sideWhite" style="@style/MagicToggle" android:text="♔ White" />
-                    <Button android:id="@+id/sideRandom" style="@style/MagicToggle" android:text="✦ Fate" />
-                    <Button android:id="@+id/sideBlack" style="@style/MagicToggle" android:text="♚ Black" />
+                    <Button android:id="@+id/sideWhite" style="@style/MenuToggle" android:text="White" />
+                    <Button android:id="@+id/sideRandom" style="@style/MenuToggle" android:text="Random" />
+                    <Button android:id="@+id/sideBlack" style="@style/MenuToggle" android:text="Black" />
                 </LinearLayout>
 
                 <Button
-                    android:id="@+id/btnDuelAi"
-                    style="@style/MagicButton"
+                    android:id="@+id/btnStart"
+                    style="@style/MenuButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="Begin the Battle"
-                    android:textSize="18sp" />
+                    android:layout_marginStart="4dp"
+                    android:layout_marginTop="18dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/btn_start"
+                    android:text="Start Game"
+                    android:textColor="#FF1B1408"
+                    android:textSize="17sp" />
             </LinearLayout>
 
             <Button
-                android:id="@+id/btnDuelFriend"
-                style="@style/MagicButton"
+                android:id="@+id/btnTwoPlayers"
+                style="@style/MenuButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="Army vs Army  ·  Pass &amp; Play"
-                android:textSize="17sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="28dp"
-                android:fontFamily="serif"
-                android:gravity="center"
-                android:text="Command living stone statues. Every capture is a battle:&#10;the attacker strikes and its foe shatters into rubble."
-                android:textColor="#99CDB98A"
-                android:textSize="13sp"
-                android:textStyle="italic" />
+                android:layout_marginTop="14dp"
+                android:text="Two Players" />
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

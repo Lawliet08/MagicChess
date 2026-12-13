@@ -25,18 +25,12 @@ class GameActivity : Activity(), ArenaCallbacks {
         const val EXTRA_MODE_AI = "mode_ai"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_HUMAN = "human"
-        private val LEVEL_NAMES = arrayOf("Apprentice", "Adept", "Archmage")
+        private val LEVEL_NAMES = arrayOf("Easy", "Medium", "Hard")
         private val GLYPH = arrayOf("", "♟︎", "♞︎", "♝︎", "♜︎", "♛︎", "♚︎")
         private val VALUE = intArrayOf(0, 1, 3, 3, 5, 9, 0)
         private val PIECE_NAMES = arrayOf("", "Pawn", "Knight", "Bishop", "Rook", "Queen", "King")
-        private val ATTACKS = mapOf(
-            Piece.PAWN to listOf("Spear Thrust!", "Shield Bash!", "Pike Strike!"),
-            Piece.KNIGHT to listOf("Galloping Cleave!", "Lance of Valor!", "Trampling Charge!"),
-            Piece.BISHOP to listOf("Staff of Smiting!", "Holy Crush!", "Sanctum Strike!"),
-            Piece.ROOK to listOf("Tower Slam!", "Rampart Crush!", "Avalanche!"),
-            Piece.QUEEN to listOf("Arcane Bolt!", "Starfire Hex!", "Shattering Curse!"),
-            Piece.KING to listOf("Royal Cleave!", "Crown's Judgment!", "Sovereign Blade!"),
-        )
+        private const val WHITE_TRAY = 0xFFFFF4D6.toInt()
+        private const val BLACK_TRAY = 0xFFA4ABB8.toInt()
     }
 
     private lateinit var arena: ArenaView
@@ -122,7 +116,7 @@ class GameActivity : Activity(), ArenaCallbacks {
     }
 
     private fun updateSoundLabel() {
-        soundBtn.text = if (sfx.enabled) "♪ On" else "♪ Off"
+        soundBtn.text = if (sfx.enabled) "Sound" else "Muted"
     }
 
     private fun viewerSide() = if (vsAi) human else game.pos.side
@@ -134,15 +128,16 @@ class GameActivity : Activity(), ArenaCallbacks {
     }
 
     override fun onImpact(attackerType: Int, victimType: Int) {
-        val line = ATTACKS[attackerType]?.random() ?: "Shatter!"
-        showBanner(line, "${PIECE_NAMES[victimType]} destroyed")
+        showBanner("${PIECE_NAMES[attackerType]} takes ${PIECE_NAMES[victimType].lowercase()}")
     }
 
     override fun onGlError(msg: String) {
+        if (isFinishing || isDestroyed) return
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Graphics unavailable")
-            .setMessage("This device could not start the 3D arena (OpenGL ES 3.0 is required).\n\n$msg")
-            .setPositiveButton("OK") { _, _ -> finish() }
+            .setTitle("Can't show the board")
+            .setMessage("The 3D board could not be started on this device (it needs OpenGL ES 3.0).\n\nDetails: $msg")
+            .setCancelable(false)
+            .setPositiveButton("Back to menu") { _, _ -> finish() }
             .show()
     }
 
@@ -192,8 +187,8 @@ class GameActivity : Activity(), ArenaCallbacks {
         }
     }
 
-    private fun showBanner(title: String, sub: String) {
-        banner.text = "$title\n$sub"
+    private fun showBanner(text: String) {
+        banner.text = text
         banner.animate().cancel()
         banner.alpha = 0f
         banner.scaleX = 0.7f
@@ -229,9 +224,9 @@ class GameActivity : Activity(), ArenaCallbacks {
 
     private fun playerName(color: Int): String {
         val side = if (color == Piece.WHITE) "White" else "Black"
-        return if (!vsAi) "$side Army"
-        else if (color == human) "Your $side Army"
-        else "Enchanted ${LEVEL_NAMES[level]} · $side"
+        return if (!vsAi) side
+        else if (color == human) "You ($side)"
+        else "Computer ($side) · ${LEVEL_NAMES[level]}"
     }
 
     private fun playMove(m: Move) {
@@ -265,7 +260,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         }
         if (game.pos.inCheck()) {
             sfx.play(Sfx.CHECK)
-            showBanner("Check!", "The ${if (game.pos.side == Piece.WHITE) "White" else "Black"} King is in peril")
+            showBanner("Check")
         }
         if (!vsAi) {
             val side = game.pos.side
@@ -317,10 +312,10 @@ class GameActivity : Activity(), ArenaCallbacks {
     private fun confirmNewGame() {
         if (game.moves.isEmpty()) { newGame(); return }
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Begin a new battle?")
-            .setMessage("The armies will be restored and the current game lost.")
-            .setPositiveButton("New Battle") { _, _ -> newGame() }
-            .setNegativeButton("Continue", null)
+            .setTitle("Start a new game?")
+            .setMessage("The current game will be lost.")
+            .setPositiveButton("New game") { _, _ -> newGame() }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -328,7 +323,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         val order = intArrayOf(Piece.QUEEN, Piece.ROOK, Piece.BISHOP, Piece.KNIGHT)
         val labels = arrayOf("Queen  ♛︎", "Rook  ♜︎", "Bishop  ♝︎", "Knight  ♞︎")
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Transfigure your pawn into…")
+            .setTitle("Promote pawn to")
             .setCancelable(false)
             .setItems(labels) { _, i -> options.firstOrNull { it.promo == order[i] }?.let(choose) }
             .show()
@@ -341,25 +336,25 @@ class GameActivity : Activity(), ArenaCallbacks {
             GameStatus.CHECKMATE -> {
                 val winner = -game.pos.side
                 val text = when {
-                    !vsAi -> "The ${if (winner == Piece.WHITE) "White" else "Black"} army is victorious!"
-                    winner == human -> "Your army has crushed the Enchanted ${LEVEL_NAMES[level]}!"
-                    else -> "Your king has fallen. Regroup your army and fight again."
+                    !vsAi -> "${if (winner == Piece.WHITE) "White" else "Black"} wins."
+                    winner == human -> "You win!"
+                    else -> "You lost. Try again?"
                 }
-                "Checkmate!" to text
+                "Checkmate" to text
             }
-            GameStatus.STALEMATE -> "Stalemate" to "No legal move remains. The battle ends in a draw."
-            GameStatus.DRAW_FIFTY -> "Draw" to "Fifty moves without a capture or pawn move."
-            GameStatus.DRAW_REPETITION -> "Draw" to "The same position appeared three times."
-            GameStatus.DRAW_MATERIAL -> "Draw" to "Neither army has the strength left to deliver checkmate."
+            GameStatus.STALEMATE -> "Stalemate" to "No legal moves left. The game is a draw."
+            GameStatus.DRAW_FIFTY -> "Draw" to "50 moves without a capture or a pawn move."
+            GameStatus.DRAW_REPETITION -> "Draw" to "The same position occurred three times."
+            GameStatus.DRAW_MATERIAL -> "Draw" to "Not enough pieces left to checkmate."
             else -> return
         }
         val show = {
-            if (!isFinishing) {
+            if (!isFinishing && !isDestroyed) {
                 AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(title)
                     .setMessage(msg)
-                    .setPositiveButton("New Battle") { _, _ -> newGame() }
-                    .setNegativeButton("Survey the Field", null)
+                    .setPositiveButton("New game") { _, _ -> newGame() }
+                    .setNegativeButton("Close", null)
                     .show()
             }
         }
@@ -368,7 +363,7 @@ class GameActivity : Activity(), ArenaCallbacks {
             val winner = -game.pos.side
             val gen = generation
             animating = true
-            showBanner("Checkmate!", "The King falls")
+            showBanner("Checkmate")
             arena.run { playDefeat(kingSq, winner) { main.post { if (gen == generation) { animating = false; show() } } } }
         } else main.postDelayed(show, 500)
     }
@@ -380,21 +375,21 @@ class GameActivity : Activity(), ArenaCallbacks {
         val sideName = if (pos.side == Piece.WHITE) "White" else "Black"
         status.text = when {
             ended -> when (game.status()) {
-                GameStatus.CHECKMATE -> "Checkmate — ${if (pos.side == Piece.WHITE) "Black" else "White"} triumphs!"
-                else -> "The battle ends in a draw"
+                GameStatus.CHECKMATE -> "Checkmate · ${if (pos.side == Piece.WHITE) "Black" else "White"} wins"
+                else -> "Draw"
             }
-            thinking -> "The enemy army plots its move…"
-            animating -> "The battle rages…"
-            vsAi && pos.inCheck() -> "Check! Defend your King"
-            vsAi -> "Command your army"
-            pos.inCheck() -> "$sideName to move — Check!"
-            else -> "$sideName army to move"
+            thinking -> "Computer is thinking…"
+            vsAi && pos.side != human -> "Computer's move"
+            vsAi && pos.inCheck() -> "Check · your move"
+            vsAi -> "Your move"
+            pos.inCheck() -> "Check · $sideName to move"
+            else -> "$sideName to move"
         }
         val bottom = if (vsAi) human else Piece.WHITE
         bottomTray.text = tray(-bottom, bottom)
         topTray.text = tray(bottom, -bottom)
-        bottomTray.setTextColor(if (-bottom == Piece.WHITE) 0xFFFFF4D6.toInt() else 0xFFB79CFF.toInt())
-        topTray.setTextColor(if (bottom == Piece.WHITE) 0xFFFFF4D6.toInt() else 0xFFB79CFF.toInt())
+        bottomTray.setTextColor(if (-bottom == Piece.WHITE) WHITE_TRAY else BLACK_TRAY)
+        topTray.setTextColor(if (bottom == Piece.WHITE) WHITE_TRAY else BLACK_TRAY)
 
         val sb = StringBuilder()
         val start = maxOf(0, (game.moves.size - 10) and 1.inv())
@@ -402,7 +397,7 @@ class GameActivity : Activity(), ArenaCallbacks {
             if (i % 2 == 0) sb.append(i / 2 + 1).append(". ")
             sb.append(game.describe(i)).append(' ')
         }
-        moveLog.text = if (sb.isEmpty()) "Tap a statue, then a glowing square. Drag to circle the field, pinch to zoom." else sb.toString().trim()
+        moveLog.text = if (sb.isEmpty()) "Tap a piece, then a highlighted square. Drag to turn the board, pinch to zoom." else sb.toString().trim()
     }
 
     private fun tray(capturedColor: Int, ownerColor: Int): String {

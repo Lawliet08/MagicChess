@@ -1,7 +1,8 @@
 <resources>
     <color name="gold">#FFD4AF37</color>
     <color name="gold_light">#FFF3DC8C</color>
-    <color name="parchment">#FFF1E3C0</color>
-    <color name="night">#FF0B0A1A</color>
-    <color name="ic_bg">#FF1B1033</color>
+    <color name="text">#FFECE6DA</color>
+    <color name="text_dim">#FFB4ADA0</color>
+    <color name="page">#FF0E1016</color>
+    <color name="ic_bg">#FF1C1F26</color>
 </resources>

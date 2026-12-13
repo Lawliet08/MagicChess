@@ -1,6 +1,6 @@
-# ✦ Magic Chess ✦
+# Magic Chess
 
-Wizard's-chess for Android. The pieces are **sculpted stone statues** standing in a moonlit, ruined hall,
+A 3D chess game for Android. The pieces are **sculpted stone statues** standing in a moonlit, ruined hall,
 and every capture is a fight. The attacker marches over and strikes, cracks of light race through the
 victim, and it **bursts into rubble** that tumbles across the board.
 
@@ -20,7 +20,7 @@ with a debug key: it's for sideloading, not the Play Store.
 | Knight | Great-helmed rider on an armoured warhorse, kite shield and sword  | Leaps over the board, rears up and crashes down on its victim   |
 | Bishop | Hooded priest with a crozier and a heavy tome                      | Strikes the floor with the staff; fire races out and erupts     |
 | Rook   | Living siege tower of ashlar blocks, embers glowing in its slits   | Rocks back and slams its whole mass down, shaking the floor     |
-| Queen  | Sorceress with a spiked crown, standing collar and crystal sceptre | Hurls forked lightning from range                               |
+| Queen  | Queen with a spiked crown, standing collar and crystal sceptre     | Hurls forked lightning from range                               |
 | King   | Bearded warrior king in a fur-collared cloak, with a greatsword    | Overhead cleave that sends out a shockwave                      |
 
 White is pale, weathered marble with gold leaf and cold blue light in its cracks. Black is dark basalt
@@ -49,12 +49,12 @@ crumbles while the winning army raises its weapons.
 
 ## Features
 
-- Drag to circle the battlefield, pinch to zoom, **⟲ View** to reset.
+- Drag to turn the board, pinch to zoom, **View** to reset.
 - Full chess rules: castling (king and rook march together), en passant, promotion (the pawn cracks
   apart and a new statue rises from the dust), check, checkmate, stalemate, the fifty-move rule,
   threefold repetition and insufficient material.
-- AI at three levels (Apprentice, Adept, Archmage), or two-player pass-and-play, where the camera
-  swings to the side to move.
+- Play the computer at three levels (Easy, Medium, Hard), or two players on one phone, where the
+  camera swings to the side to move.
 - Undo, captured-piece trays with material balance, and a move log.
 - Sounds synthesized in code: grinding stone, footsteps, sword swings, impacts, cracking, crumbling
   rubble and lightning.
@@ -93,7 +93,9 @@ EGL_PLATFORM=surfaceless ./gradlew -p tools/scene-preview run --args="overview k
 ```
 
 The scenarios are `overview`, `pawn`, `knight`, `bishop`, `rook`, `queen`, `king`, `castle`, `promo`,
-`walk` and `defeat`. Add `land` to render in landscape.
+`walk` and `defeat`. Add `land` to render in landscape. `android` replays the order the app starts a
+game in (the board is set up before the 3D view exists, then the view is created and rebuilt), and
+`menu` renders the still used as the menu backdrop (`app/src/main/res/drawable-nodpi/menu_backdrop.webp`).
 
 ## Project layout
 

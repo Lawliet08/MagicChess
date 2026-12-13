@@ -165,7 +165,7 @@ val QUEEN_RIG = Rig(
     b("shinR", "thighR", -0.065, 0.36, 0.015),
 )
 
-/** Sorceress queen: spiked crown, standing collar, trailing gown and cape, crystal sceptre. */
+/** Queen: spiked crown, standing collar, trailing gown and cape, crystal sceptre. */
 fun sculptQueen(): Sculpt {
     val sc = Sculpt("queen", QUEEN_RIG)
     sc.seed = 47

@@ -11,30 +11,27 @@ import kotlin.random.Random
 class MainActivity : Activity() {
 
     private var level = 1
-    private var side = 0 // 1 = white, -1 = black, 0 = random
-    private lateinit var background: MagicBackgroundView
+    private var side = Piece.WHITE // or 0 for a random side
     private lateinit var levelButtons: List<Button>
     private lateinit var sideButtons: List<Button>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        background = findViewById(R.id.background)
 
-        levelButtons = listOf(R.id.lvlApprentice, R.id.lvlAdept, R.id.lvlArchmage).map { findViewById(it) }
+        levelButtons = listOf(R.id.lvlEasy, R.id.lvlMedium, R.id.lvlHard).map { findViewById(it) }
         sideButtons = listOf(R.id.sideWhite, R.id.sideRandom, R.id.sideBlack).map { findViewById(it) }
         levelButtons.forEachIndexed { i, b -> b.setOnClickListener { level = i; refresh() } }
-        val sides = intArrayOf(Piece.WHITE, 0, Piece.BLACK)
-        sideButtons.forEachIndexed { i, b -> b.setOnClickListener { side = sides[i]; refresh() } }
+        sideButtons.forEachIndexed { i, b -> b.setOnClickListener { side = SIDES[i]; refresh() } }
 
-        findViewById<Button>(R.id.btnDuelAi).setOnClickListener {
+        findViewById<Button>(R.id.btnStart).setOnClickListener {
             val human = if (side == 0) (if (Random.nextBoolean()) Piece.WHITE else Piece.BLACK) else side
             startActivity(Intent(this, GameActivity::class.java)
                 .putExtra(GameActivity.EXTRA_MODE_AI, true)
                 .putExtra(GameActivity.EXTRA_LEVEL, level)
                 .putExtra(GameActivity.EXTRA_HUMAN, human))
         }
-        findViewById<Button>(R.id.btnDuelFriend).setOnClickListener {
+        findViewById<Button>(R.id.btnTwoPlayers).setOnClickListener {
             startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_MODE_AI, false))
         }
         refresh()
@@ -42,17 +39,10 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         levelButtons.forEachIndexed { i, b -> b.isSelected = i == level }
-        val sides = intArrayOf(Piece.WHITE, 0, Piece.BLACK)
-        sideButtons.forEachIndexed { i, b -> b.isSelected = sides[i] == side }
+        sideButtons.forEachIndexed { i, b -> b.isSelected = SIDES[i] == side }
     }
 
-    override fun onResume() {
-        super.onResume()
-        background.setRunning(true)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        background.setRunning(false)
+    private companion object {
+        val SIDES = intArrayOf(Piece.WHITE, 0, Piece.BLACK)
     }
 }

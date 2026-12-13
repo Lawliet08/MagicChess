@@ -267,13 +267,21 @@ class Scene(var listener: SceneListener) {
 
     // ------------------------------------------------------------------ GL lifecycle
 
+    /**
+     * Reads the baked models (plain CPU data, no GL). Android runs events queued by the game screen before the
+     * GL surface exists, so the board can be set up before [initGl]; whichever comes first loads them.
+     */
+    private fun ensureModels() {
+        if (models.size == FILES.size && boardData != null) return
+        val src = assets ?: throw IllegalStateException("no asset source")
+        for ((t, f) in FILES) if (t !in models) models[t] = StatueModel(t, src.open(f).use { ModelData.load(it) })
+        if (boardData == null) boardData = src.open("board.mcm").use { ModelData.load(it) }
+    }
+
     /** Loads models (once) and creates all GL objects; call again after the context is lost. */
     fun initGl() {
-        val src = assets ?: throw IllegalStateException("no asset source")
-        if (models.isEmpty()) {
-            for ((t, f) in FILES) models[t] = StatueModel(t, src.open(f).use { ModelData.load(it) })
-            boardData = src.open("board.mcm").use { ModelData.load(it) }
-        }
+        glReady = false
+        ensureModels()
         r.init()
         for (m in models.values) m.gpu = GpuModel(m.data.meshes)
         val w = World(boardData!!)
@@ -294,7 +302,10 @@ class Scene(var listener: SceneListener) {
     private fun sqX(sq: Int) = Square.file(sq) - 3.5f
     private fun sqZ(sq: Int) = 3.5f - Square.rank(sq)
 
-    private fun newStatue(type: Int, color: Int, x: Float, z: Float) = Statue(models.getValue(type), color, x, z)
+    private fun newStatue(type: Int, color: Int, x: Float, z: Float): Statue {
+        ensureModels()
+        return Statue(models.getValue(type), color, x, z)
+    }
 
     /** Instantly place statues for [board] (new game, undo). */
     fun setBoard(board: IntArray) {

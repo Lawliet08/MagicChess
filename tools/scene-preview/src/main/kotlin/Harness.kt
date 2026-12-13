@@ -29,7 +29,7 @@ fun initEgl() {
     val num = BufferUtils.createIntBuffer(1)
     check(eglChooseConfig(display, attribs, configs, num) && num[0] > 0) { "no config" }
     val cfg = configs[0]
-    val surf = eglCreatePbufferSurface(display, cfg, BufferUtils.createIntBuffer(5).put(intArrayOf(EGL_WIDTH, 1920, EGL_HEIGHT, 1920, EGL_NONE)).flip())
+    val surf = eglCreatePbufferSurface(display, cfg, BufferUtils.createIntBuffer(5).put(intArrayOf(EGL_WIDTH, maxOf(W, 1920), EGL_HEIGHT, maxOf(H, 1920), EGL_NONE)).flip())
     val ctx = eglCreateContext(display, cfg, EGL_NO_CONTEXT, BufferUtils.createIntBuffer(3).put(intArrayOf(0x3098, 3, EGL_NONE)).flip())
     check(ctx != EGL_NO_CONTEXT) { "no context" }
     check(eglMakeCurrent(display, surf, surf, ctx))
@@ -143,12 +143,14 @@ fun record(tag: String, p: Position, u: String, every: Float = 0.25f, max: Int =
 fun main(args: Array<String>) {
     val which = if (args.isEmpty()) setOf("overview") else args.toSet()
     if ("land" in which) { W = 1280; H = 720 }
+    if ("menu" in which) { W = (System.getenv("MENU_W") ?: "540").toInt(); H = W * 1400 / 1080 }
     initEgl()
     scene = Scene(object : SceneListener {
         override fun onSound(s: Sfx) { println("  %.2f sfx %s".format(clock, s)) }
         override fun onImpact(attackerType: Int, victimType: Int) { println("  impact $attackerType -> $victimType") }
     })
     scene.assets = AssetSource { File("../../app/src/main/assets/models/$it").inputStream() }
+    if ("android" in which) { androidOrder(); return }
     val t0 = System.nanoTime()
     scene.initGl()
     println("initGl %.1f s".format((System.nanoTime() - t0) / 1e9))
@@ -175,6 +177,42 @@ fun main(args: Array<String>) {
         scene.resetCamera(Piece.WHITE); step(3f)
         scene.selected = sq("g1"); scene.targets = listOf(sq("f3"), sq("h3")); step(0.6f); shot("ov_select")
         scene.selected = -1; scene.targets = emptyList()
+    }
+    if ("menu" in which) {
+        // stills for the main menu backdrop: the board sits high in the frame, the floor in front stays under the menu
+        val p = Position.initial()
+        setup(p)
+        fun cam(yaw: Float, pitch: Float, zoom: Float, ahead: Float, fy: Float = 0.3f) {
+            for ((k, v) in listOf("camYaw" to yaw, "camYawTarget" to yaw, "camPitch" to pitch, "zoom" to zoom,
+                    "focusX" to ahead * kotlin.math.sin(yaw), "focusY" to fy, "focusZ" to ahead * kotlin.math.cos(yaw))) {
+                val f = scene.javaClass.getDeclaredField(k); f.isAccessible = true; f.setFloat(scene, v)
+            }
+        }
+        val shots = System.getenv("MENU_SHOTS") ?: "0.42,0.36,0.5,2.6;0.3,0.3,0.42,3.2;-0.45,0.42,0.48,2.2;0.6,0.33,0.4,3.0"
+        // eye at distance r and height h on bearing yaw; the board centre lands at fraction frac from the top
+        fun eyeCam(yaw: Float, r: Float, h: Float, frac: Float) {
+            val tanY = kotlin.math.tan(0.46f)
+            val tanX = tanY * W / H
+            val pitch = kotlin.math.atan2(h - 0.5f, r) + kotlin.math.atan((1f - 2f * frac) * tanY)
+            val zoom = 0.5f
+            val dist = zoom * maxOf(4.55f / tanX + 4.1f * kotlin.math.cos(pitch), 6.3f / tanY)
+            val cp = kotlin.math.cos(pitch)
+            val ex = r * kotlin.math.sin(yaw); val ez = r * kotlin.math.cos(yaw)
+            for ((k, v) in listOf("camYaw" to yaw, "camYawTarget" to yaw, "camPitch" to pitch, "zoom" to zoom,
+                    "focusX" to ex - dist * kotlin.math.sin(yaw) * cp, "focusY" to h - dist * kotlin.math.sin(pitch),
+                    "focusZ" to ez - dist * kotlin.math.cos(yaw) * cp)) {
+                val f = scene.javaClass.getDeclaredField(k); f.isAccessible = true; f.setFloat(scene, v)
+            }
+        }
+        for ((i, spec) in shots.split(";").withIndex()) {
+            val e = spec.trim().startsWith("e")
+            val v = spec.trim().removePrefix("e").split(",").filter { it.isNotBlank() }.map { it.trim().toFloat() }
+            // the focus eases back to the board centre while time runs, so aim again before the still
+            val aim = { if (e) eyeCam(v[0], v[1], v[2], v[3]) else cam(v[0], v[1], v[2], v[3], v.getOrElse(4) { 0.3f }) }
+            aim(); step(3f); aim()
+            repeat(4) { scene.frame(0f) }
+            shot("menu_$i")
+        }
     }
     if ("pawn" in which) {
         val p = fen("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w")
@@ -233,4 +271,42 @@ fun main(args: Array<String>) {
         while (!done && k < 30) { shot("defeat_%02d".format(k)); k++; step(0.3f) }
         println("defeat done=$done")
     }
+}
+
+/**
+ * Replays the order Android's GLSurfaceView uses: events queued by the game screen in onCreate run on the GL
+ * thread before the surface exists, so the board is set up (and, when the player takes Black, the computer's
+ * first move starts) before initGl. Then the surface arrives, frames run, and the context is lost and rebuilt.
+ */
+fun androidOrder() {
+    val start = Position.initial()
+    fun phase(name: String, block: () -> Unit) {
+        try { block(); println("android: $name ok") } catch (t: Throwable) {
+            println("android: $name FAILED: $t"); t.printStackTrace(); throw t
+        }
+    }
+    phase("queued events before the surface") {
+        scene.setBoard(start.board)
+        scene.setCameraSide(Piece.BLACK)
+        scene.selected = -1; scene.targets = emptyList(); scene.captureTargets = emptySet()
+        scene.lastFrom = -1; scene.lastTo = -1; scene.checkSq = -1
+        scene.playMove(start, find(start, "e2e4")) { println("android: first move finished") }
+    }
+    phase("surface created") { scene.initGl() }
+    phase("surface changed") { scene.resize(W, H) }
+    phase("frames") { repeat(90) { scene.frame(1f / 30f) } }
+    shot("android_first")
+    phase("context lost and rebuilt") { scene.initGl(); scene.resize(W, H); repeat(30) { scene.frame(1f / 30f) } }
+    shot("android_rebuilt")
+    phase("new game and a capture") {
+        val p = fen("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w")
+        scene.setBoard(p.board)
+        scene.setCameraSide(Piece.WHITE)
+        var done = false
+        scene.playMove(p, find(p, "e4d5")) { done = true }
+        var guard = 0
+        while (!done && guard++ < 900) scene.frame(1f / 30f)
+        println("android: capture done=$done")
+    }
+    shot("android_capture")
 }

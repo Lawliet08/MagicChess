@@ -80,9 +80,9 @@ class ChessAI(private val maxDepth: Int, private val timeMs: Long, private val n
         private val TABLES = arrayOf(PAWN_T, PAWN_T, KNIGHT_T, BISHOP_T, ROOK_T, QUEEN_T, KING_MID_T)
 
         fun forLevel(level: Int): ChessAI = when (level) {
-            0 -> ChessAI(maxDepth = 1, timeMs = 400, noise = 90)    // Apprentice
-            1 -> ChessAI(maxDepth = 3, timeMs = 1200, noise = 25)   // Adept
-            else -> ChessAI(maxDepth = 5, timeMs = 2500, noise = 0) // Archmage
+            0 -> ChessAI(maxDepth = 1, timeMs = 400, noise = 90)    // Easy
+            1 -> ChessAI(maxDepth = 3, timeMs = 1200, noise = 25)   // Medium
+            else -> ChessAI(maxDepth = 5, timeMs = 2500, noise = 0) // Hard
         }
     }
 

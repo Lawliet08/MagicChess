@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
@@ -23,11 +24,33 @@ interface ArenaCallbacks {
     fun onGlError(msg: String)
 }
 
-/** GLSurfaceView hosting the 3D [Scene]. All scene access happens on the GL thread via [run]. */
+/**
+ * GLSurfaceView hosting the 3D [Scene]. All scene access happens on the GL thread via [run]. Anything that
+ * goes wrong there is reported through [ArenaCallbacks.onGlError] instead of taking the app down.
+ */
 class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : GLSurfaceView(ctx, attrs) {
 
     var callbacks: ArenaCallbacks? = null
     private val main = Handler(Looper.getMainLooper())
+
+    // touched only on the GL thread
+    private var failed = false
+    private var reported = false
+
+    /** Runs [block] on the GL thread, turning a failure into a message for the player. */
+    private inline fun guard(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            failed = true
+            Log.e("MagicChess", "3D view failed while $what", t)
+            if (!reported) {
+                reported = true
+                val msg = "${t.javaClass.simpleName}: ${t.message ?: "no details"} (while $what)"
+                main.post { callbacks?.onGlError(msg) }
+            }
+        }
+    }
 
     val scene = Scene(object : SceneListener {
         override fun onSound(s: Sfx) { main.post { callbacks?.onSound(s) } }
@@ -36,26 +59,23 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
     private val renderer = object : Renderer {
         private var last = 0L
-        private var failed = false
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-            try {
-                scene.initGl()
-                failed = false
-            } catch (t: Throwable) {
-                failed = true
-                main.post { callbacks?.onGlError(t.message ?: t.toString()) }
-            }
+            // a new GL context (first start, or after the old one was lost): rebuild everything on it
+            failed = false
+            guard("starting the 3D view") { scene.initGl() }
             last = 0L
         }
 
-        override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = scene.resize(width, height)
+        override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+            if (!failed) guard("sizing the 3D view") { scene.resize(width, height) }
+        }
 
         override fun onDrawFrame(gl: GL10?) {
             if (failed) return
             val now = SystemClock.uptimeMillis()
             val dt = if (last == 0L) 0.016f else (now - last) / 1000f
             last = now
-            scene.frame(dt)
+            guard("drawing") { scene.frame(dt) }
         }
     }
 
@@ -68,8 +88,8 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
-    /** Run [block] against the scene on the GL thread. */
-    fun run(block: Scene.() -> Unit) = queueEvent { scene.block() }
+    /** Run [block] against the scene on the GL thread (possibly before the GL surface exists). */
+    fun run(block: Scene.() -> Unit) = queueEvent { if (!failed) guard("updating the board") { scene.block() } }
 
     // ------------------------------------------------------------------ touch: tap, orbit, pinch
 
@@ -128,25 +148,32 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     }
 
     /**
-     * The scene renders into its own multisampled HDR buffers, so the window only needs plain RGB:
-     * no depth, no multisampling.
+     * The scene renders into its own multisampled HDR buffers, so the window only needs plain 8-bit RGB:
+     * no depth, no stencil, no multisampling. Like the platform's default chooser this asks for exact 8-bit
+     * channels, rather than taking EGL's first pick (which can be a 10-bit or multisampled config).
      */
     private class Es3ConfigChooser : EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
             val es3 = 0x40 // EGL_OPENGL_ES3_BIT_KHR
-            val attempts = listOf(
-                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 0,
-                    EGL10.EGL_SAMPLE_BUFFERS, 0, EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
-                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
-                    EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
-                intArrayOf(EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
-            )
-            for (attr in attempts) {
-                val num = IntArray(1)
-                val configs = arrayOfNulls<EGLConfig>(1)
-                if (egl.eglChooseConfig(display, attr, configs, 1, num) && num[0] > 0 && configs[0] != null) return configs[0]!!
+            val spec = intArrayOf(EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT, EGL10.EGL_NONE)
+            val num = IntArray(1)
+            if (!egl.eglChooseConfig(display, spec, null, 0, num) || num[0] <= 0) {
+                throw IllegalStateException("No OpenGL ES 3 configuration available")
             }
-            throw IllegalStateException("No OpenGL ES 3 configuration available")
+            val configs = arrayOfNulls<EGLConfig>(num[0])
+            egl.eglChooseConfig(display, spec, configs, num[0], num)
+            val value = IntArray(1)
+            fun attr(c: EGLConfig, a: Int) = if (egl.eglGetConfigAttrib(display, c, a, value)) value[0] else 99
+            val all = configs.take(num[0]).filterNotNull()
+            val rgb8 = all.filter {
+                attr(it, EGL10.EGL_RED_SIZE) == 8 && attr(it, EGL10.EGL_GREEN_SIZE) == 8 && attr(it, EGL10.EGL_BLUE_SIZE) == 8
+            }
+            // hardware-accelerated first, then the fewest samples, the least depth and stencil, and no alpha
+            return rgb8.minByOrNull {
+                (if (attr(it, EGL10.EGL_CONFIG_CAVEAT) == EGL10.EGL_NONE) 0 else 1_000_000) +
+                    attr(it, EGL10.EGL_SAMPLES) * 10000 + attr(it, EGL10.EGL_DEPTH_SIZE) * 100 +
+                    attr(it, EGL10.EGL_STENCIL_SIZE) * 2 + (if (attr(it, EGL10.EGL_ALPHA_SIZE) == 0) 0 else 1)
+            } ?: all.firstOrNull() ?: throw IllegalStateException("No OpenGL ES 3 configuration available")
         }
     }
 }
