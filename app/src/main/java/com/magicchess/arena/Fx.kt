@@ -1,7 +1,9 @@
 package com.magicchess.arena
 
 import java.nio.FloatBuffer
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -218,6 +220,10 @@ class Rubble {
 
     /** Called when a chunk starts to crumble away, so the scene can puff dust. */
     var onCrumble: ((Chunk) -> Unit)? = null
+
+    /** True while any fragment or pebble is still flying, tumbling or sliding. */
+    var moving = false
+        private set
     var onThud: ((Float, Float, Float, Float) -> Unit)? = null
 
     fun clear() { chunks.clear(); pebbles = 0 }
@@ -253,6 +259,10 @@ class Rubble {
             c.buildMatrix()
         }
         stepPebbles(dt, colliders)
+        var m = false
+        for (c in chunks) if (!c.sleeping) { m = true; break }
+        if (!m) for (i in 0 until pebbles) if (!grest[i]) { m = true; break }
+        moving = m
     }
 
     private fun stepChunks(dt: Float, colliders: List<Collider>) {
@@ -323,12 +333,39 @@ class Rubble {
     }
 
     private val r = FloatArray(3)
+    private val around = FloatArray(64)
+
+    /**
+     * Whether a piece's centre of mass is over what it stands on: one supporting corner is right under it,
+     * or the directions to the supporting corners (the first [n] of [around]) leave no gap wider than half
+     * a turn, so they surround it.
+     */
+    private fun supported(n: Int, under: Boolean): Boolean {
+        if (under) return true
+        if (n < 2) return false
+        for (i in 1 until n) {
+            val a = around[i]
+            var j = i - 1
+            while (j >= 0 && around[j] > a) { around[j + 1] = around[j]; j-- }
+            around[j + 1] = a
+        }
+        var gap = around[0] + 2f * PI.toFloat() - around[n - 1]
+        for (i in 1 until n) gap = max(gap, around[i] - around[i - 1])
+        return gap <= PI.toFloat() + 0.05f
+    }
 
     private fun contacts(c: Chunk, dt: Float) {
         val hull = c.hull
         var deepest = 0f
         var touching = false
+        var resting = false
         var thud = 0f
+        // hull corners on the board or within a centimetre of it: what the piece stands on
+        var near = 0
+        var nearX = 0f; var nearY = 0f; var nearZ = 0f
+        var dirs = 0
+        var under = false
+        val underR = 0.05f * c.radius
         val m = c.rotM
         for (k in 0 until hull.size / 3) {
             val hx = hull[k * 3]; val hy = hull[k * 3 + 1]; val hz = hull[k * 3 + 2]
@@ -338,6 +375,11 @@ class Rubble {
             val px = c.pos[0] + r[0]; val py = c.pos[1] + r[1]; val pz = c.pos[2] + r[2]
             val g = Ground.y(px, pz)
             val pen = g - py
+            if (pen > -0.012f) {
+                near++; nearX += r[0]; nearY += r[1]; nearZ += r[2]
+                if (r[0] * r[0] + r[2] * r[2] < underR * underR) under = true
+                else if (dirs < around.size) around[dirs++] = atan2(r[2], r[0])
+            }
             if (pen <= 0f) continue
             touching = true
             if (pen > deepest) deepest = pen
@@ -346,6 +388,9 @@ class Rubble {
             var vpy = c.v[1] + c.w[2] * r[0] - c.w[0] * r[2]
             var vpz = c.v[2] + c.w[0] * r[1] - c.w[1] * r[0]
             if (vpy >= 0f) continue
+            // A slow contact is a piece lying on the board. It is held up below without an impulse at
+            // the corner: a fragment's small inertia turns that into spin, and it would rock forever.
+            if (vpy > -0.4f) { resting = true; continue }
             // normal impulse; (r x n) = (-rz, 0, rx)
             val rnx = -r[2]; val rnz = r[0]
             val kn = c.invMass + c.invI * (rnx * rnx + rnz * rnz)
@@ -371,9 +416,24 @@ class Rubble {
         }
         if (touching) {
             c.pos[1] += deepest * 0.8f
-            val damp = 1f / (1f + 2.2f * dt)
+            if (resting && c.v[1] < 0f) c.v[1] = 0f
+            val stable = supported(dirs, under)
+            if (resting && !stable) {
+                // Balanced on a corner or an edge with its weight hanging off to one side, a piece tips
+                // over: its weight turns it about what it stands on (inertia about that point, by parallel axes).
+                val ax = nearX / near; val ay = nearY / near; val az = nearZ / near
+                val pivotI = 1f / c.invI + (ax * ax + ay * ay + az * az) / c.invMass
+                val k = 9.8f / c.invMass / pivotI * dt
+                c.w[0] -= az * k
+                c.w[2] += ax * k
+            }
+            // once a piece lies steady and has slowed to a crawl, bleed off its spin and creep quickly:
+            // otherwise it rocks on its hull corners for seconds instead of settling and going to sleep
+            val slow = c.v[0] * c.v[0] + c.v[1] * c.v[1] + c.v[2] * c.v[2] < 0.25f
+            val damp = 1f / (1f + (if (slow && stable) 14f else 2.2f) * dt)
             for (k in 0 until 3) c.w[k] *= damp
-            c.v[0] *= 1f / (1f + 0.6f * dt); c.v[2] *= 1f / (1f + 0.6f * dt)
+            val drag = 1f / (1f + (if (slow) 5f else 0.6f) * dt)
+            c.v[0] *= drag; c.v[2] *= drag
             if (thud > 1.6f && c.radius > 0.05f) onThud?.invoke(c.pos[0], c.pos[1], c.pos[2], thud)
         } else {
             val damp = 1f / (1f + 0.05f * dt)

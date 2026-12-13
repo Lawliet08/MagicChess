@@ -49,6 +49,13 @@ crumbles while the winning army raises its weapons.
   defenders sometimes dodge or counter-attack, and stronger pieces fight back more often. The killing
   blow lands with hit-stop and camera shake, and cracks spread through the victim before it bursts
   into tumbling rubble, pebbles and dust.
+- **Power and heat**: the 3D view draws only as often as the scene needs. It runs at 60 frames a
+  second while statues move or fight or the camera travels, and at 30 while a selection or check marker
+  pulses. When only the braziers and the dust drift, it drops to 20, and to 10 after 45 quiet seconds.
+  The moonlight's shadow map is redrawn only when something moves, and 90–120 Hz screens are asked to
+  run at 60 Hz. When Android reports that the phone is warming up (Android 10 and later), the game
+  lowers those frame rates, then its multisampling, then its resolution. The computer player thinks at
+  background priority.
 - **Battle camera**: frames every duel over the fighter's shoulder. It picks the angle that keeps both
   statues on screen and not hidden behind the others, and brings the camera in close for promotions and
   checkmate.
@@ -108,6 +115,10 @@ sheet of every key pose (`poses=queen,king` for some pieces), `pair=knight/rook,
 strikes against the defender's guard, and `measure` prints each statue's height. `android` replays the order the app starts a
 game in (the board is set up before the 3D view exists, then the view is created and rebuilt), and
 `menu` renders the still used as the menu backdrop (`app/src/main/res/drawable-nodpi/menu_backdrop.webp`).
+`pacing` steps the scene at the rates the app draws it and prints the frame-rate tier through an idle
+spell, a selection and five moves, four of them captures. It checks that the cached idle shadow map
+matches a fresh one, and that after each move the rubble comes to rest on the board and the scene
+returns to the idle rate.
 
 ## Project layout
 

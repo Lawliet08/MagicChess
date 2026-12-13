@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -45,7 +46,10 @@ class GameActivity : Activity(), ArenaCallbacks {
 
     private val sfx by lazy { SoundFx() }
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    // the computer thinks at background priority, so the board and the touch handling stay smooth
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "computer-player")
+    }
 
     private var vsAi = true
     private var level = 2

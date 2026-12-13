@@ -1,14 +1,20 @@
 package com.magicchess.arena
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.ViewConfiguration
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -16,6 +22,7 @@ import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.min
 
 interface ArenaCallbacks {
     fun onSquareTapped(sq: Int)
@@ -59,6 +66,7 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
     private val renderer = object : Renderer {
         private var last = 0L
+        private var wasLively = false
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             // a new GL context (first start, or after the old one was lost): rebuild everything on it
             failed = false
@@ -73,7 +81,12 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         override fun onDrawFrame(gl: GL10?) {
             if (failed) return
             val now = SystemClock.uptimeMillis()
-            val dt = if (last == 0L) 0.016f else (now - last) / 1000f
+            var dt = if (last == 0L) 0.016f else (now - last) / 1000f
+            // Idle frames come far apart. The first full-rate frame after them is stepped like a normal
+            // one, so a move starts smoothly instead of jumping ahead.
+            val lively = scene.tier >= 2
+            if (lively && !wasLively) dt = min(dt, 0.017f)
+            wasLively = lively
             last = now
             guard("drawing") { scene.frame(dt) }
         }
@@ -85,11 +98,85 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         setEGLConfigChooser(Es3ConfigChooser())
         preserveEGLContextOnPause = true
         setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        renderMode = RENDERMODE_WHEN_DIRTY
     }
 
     /** Run [block] against the scene on the GL thread (possibly before the GL surface exists). */
-    fun run(block: Scene.() -> Unit) = queueEvent { if (!failed) guard("updating the board") { scene.block() } }
+    fun run(block: Scene.() -> Unit) {
+        lastInput = SystemClock.uptimeMillis()
+        queueEvent { if (!failed) guard("updating the board") { scene.block(); scene.wake() } }
+    }
+
+    // ------------------------------------------------------------------ frame pacing
+    //
+    // The view draws on demand. On each vsync the pacer decides whether a frame is due: 60 a second
+    // while statues fight or the camera moves, 30 while a selection or check marker pulses, and 20
+    // when only the braziers and dust drift (10 after a long idle). Redrawing the whole HDR scene at the
+    // display's 90-120 Hz while nothing moves only heats the phone and drains the battery.
+
+    private var pacing = false
+    private var lastFrame = 0L
+    private var lastInput = 0L
+    private var thermalStatus = 0
+    private val thermal = if (Build.VERSION.SDK_INT >= 29) ThermalWatch(ctx) { onThermal(it) } else null
+
+    private val pacer = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!pacing) return
+            Choreographer.getInstance().postFrameCallback(this)
+            // due a little early (0.8 of the interval) so that vsync jitter never halves the rate
+            if (frameTimeNanos - lastFrame >= 800_000_000L / targetFps()) {
+                lastFrame = frameTimeNanos
+                requestRender()
+            }
+        }
+    }
+
+    private fun targetFps(): Int {
+        val quiet = SystemClock.uptimeMillis() - lastInput
+        val warm = thermalStatus >= 1 // PowerManager.THERMAL_STATUS_LIGHT
+        return when {
+            scene.tier >= 2 || quiet < 1200 -> if (warm) 30 else 60
+            scene.tier == 1 -> if (warm) 20 else 30
+            quiet > 45_000 -> 10
+            else -> if (warm) 12 else 20
+        }
+    }
+
+    private fun onThermal(status: Int) {
+        thermalStatus = status
+        scene.halfRate = status >= 1
+        if (status >= 2) queueEvent { scene.coolDown(status) } // THERMAL_STATUS_MODERATE and above
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lastInput = SystemClock.uptimeMillis()
+        thermal?.start()
+        if (!pacing) {
+            pacing = true
+            Choreographer.getInstance().postFrameCallback(pacer)
+        }
+    }
+
+    override fun onPause() {
+        pacing = false
+        Choreographer.getInstance().removeFrameCallback(pacer)
+        thermal?.stop()
+        super.onPause()
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        super.surfaceCreated(holder)
+        // The pacer never needs more than 60 frames a second, so let a 90-120 Hz panel drop to 60.
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                holder.surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            } catch (t: Throwable) {
+                Log.w("MagicChess", "frame rate hint refused", t)
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ touch: tap, orbit, pinch
 
@@ -115,6 +202,7 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y
                 dragging = false; multi = false
+                lastInput = SystemClock.uptimeMillis() // a finger is down: answer it at full rate
             }
             MotionEvent.ACTION_POINTER_DOWN -> multi = true
             MotionEvent.ACTION_MOVE -> {
@@ -145,6 +233,28 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     override fun performClick(): Boolean {
         super.performClick()
         return true
+    }
+
+    /** Reports the platform's thermal status (none, light, moderate, severe...) as it changes. */
+    @TargetApi(29)
+    private class ThermalWatch(ctx: Context, private val onChange: (Int) -> Unit) : PowerManager.OnThermalStatusChangedListener {
+        private val pm = ctx.getSystemService(PowerManager::class.java)
+        private var on = false
+
+        fun start() {
+            if (on || pm == null) return
+            on = true
+            onChange(pm.currentThermalStatus)
+            pm.addThermalStatusListener(this)
+        }
+
+        fun stop() {
+            if (!on || pm == null) return
+            on = false
+            pm.removeThermalStatusListener(this)
+        }
+
+        override fun onThermalStatusChanged(status: Int) = onChange(status)
     }
 
     /**

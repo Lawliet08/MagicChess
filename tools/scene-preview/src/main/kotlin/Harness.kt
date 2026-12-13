@@ -61,7 +61,8 @@ fun step(seconds: Float) {
     while (t < seconds - 1e-4f) { scene.simulate(1f / 30f); t += 1f / 30f; clock += 1f / 30f }
 }
 
-fun shot(name: String) { scene.frame(0f); save(name) }
+/** Renders and saves a frame. Waking the scene keeps the shadow map fresh for stills of hand-set poses. */
+fun shot(name: String) { scene.wake(0.01f); scene.frame(0f); save(name) }
 
 /** Reads the raw HDR scene target and reports NaN / Inf pixels; writes a mask and a plain tone-mapped image. */
 fun probe(name: String) {
@@ -154,6 +155,7 @@ fun main(args: Array<String>) {
     })
     scene.assets = AssetSource { File("../../app/src/main/assets/models/$it").inputStream() }
     if ("android" in which) { androidOrder(); return }
+    if ("pacing" in which) { pacingCheck(); return }
     if ("measure" in which) { measure(); return }
     val sheets = args.filter { it.startsWith("poses") || it.startsWith("pair") }
     if (sheets.isNotEmpty()) {
@@ -451,4 +453,88 @@ fun pairSheet(att: Int, def: Int) {
     g.dispose()
     ImageIO.write(sheet, "png", File("out/pair_${an}_$dn.png"))
     println("saved pair_${an}_$dn")
+}
+
+/**
+ * Checks the signals the app paces its frames by: the scene's liveliness tier (2 full rate, 1 markers,
+ * 0 ambient) through idling, a selection and a capture, and that the cached idle shadow map matches a fresh one.
+ */
+fun pacingCheck() {
+    scene.initGl()
+    scene.resize(W, H)
+    val p = fen("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w")
+    scene.setBoard(p.board)
+    scene.setCameraSide(Piece.WHITE)
+    var t = 0f
+    var last = -1
+    val spent = FloatArray(3)
+    var frames = 0
+    var shadows = 0
+    val shadowAge = field("shadowAge")
+    // steps the scene the way the app's pacer draws it: 60, 30 or 20 frames a second by tier
+    fun run(seconds: Float) {
+        var s = 0f
+        while (s < seconds - 1e-4f) {
+            val dt = when (scene.tier) { 2 -> 1f / 60f; 1 -> 1f / 30f; else -> 1f / 20f }
+            spent[scene.tier] += dt
+            scene.frame(dt); s += dt; t += dt
+            frames++
+            if (shadowAge.getFloat(scene) == 0f) shadows++
+            if (scene.tier != last) { println("pacing: %6.2fs tier %d".format(t, scene.tier)); last = scene.tier }
+        }
+    }
+    run(3.5f)
+    // an idle frame reuses the shadow map drawn up to two seconds ago; it should match a fresh one
+    scene.frame(0f); val cached = grab(); save("pacing_cached")
+    scene.wake(0.01f); scene.frame(0f); val fresh = grab(); save("pacing_fresh")
+    var sum = 0L
+    var off = 0
+    for (y in 0 until H) for (x in 0 until W) {
+        val a = cached.getRGB(x, y); val b = fresh.getRGB(x, y)
+        for (k in 0 until 3) {
+            val d = kotlin.math.abs(((a shr (k * 8)) and 255) - ((b shr (k * 8)) and 255))
+            sum += d
+            if (d > 8) off++
+        }
+    }
+    println("pacing: cached shadow vs fresh: mean difference %.3f of 255, %d of %d values off by more than 8".format(
+        sum / (3.0 * W * H), off, 3 * W * H))
+    println("pacing: selecting e4")
+    scene.selected = sq("e4"); scene.targets = listOf(sq("d5")); scene.captureTargets = setOf(sq("d5")); scene.wake()
+    run(2.5f)
+    scene.selected = -1; scene.targets = emptyList(); scene.captureTargets = emptySet()
+    // Captures in a row: a pawn takes a pawn, the queen takes two pawns and a bishop takes the queen. After
+    // each, the rubble should come to rest on the board and the scene drop back to the ambient rate.
+    val rub = field("rubble").get(scene) as com.magicchess.arena.Rubble
+    fun sunk() = rub.chunks.count { c ->
+        val m = c.rotM
+        var deepest = 0f
+        for (k in 0 until c.hull.size / 3) {
+            val hx = c.hull[k * 3]; val hy = c.hull[k * 3 + 1]; val hz = c.hull[k * 3 + 2]
+            val px = c.pos[0] + m[0] * hx + m[3] * hy + m[6] * hz
+            val py = c.pos[1] + m[1] * hx + m[4] * hy + m[7] * hz
+            val pz = c.pos[2] + m[2] * hx + m[5] * hy + m[8] * hz
+            deepest = maxOf(deepest, com.magicchess.arena.Ground.y(px, pz) - py)
+        }
+        deepest > 0.01f
+    }
+    var pos = p
+    for (u in listOf("e4d5", "d8d5", "b1c3", "d5g2", "f1g2")) {
+        var done = false
+        val m = find(pos, u)
+        scene.playMove(pos, m) { done = true }
+        scene.wake()
+        var guard = 0
+        while (!done && guard++ < 400) run(0.05f)
+        pos = pos.make(m)
+        val finished = t
+        while (scene.tier == 2 && t - finished < 6f) run(0.05f)
+        println("pacing: %s finished at %.2fs, ambient rate %s; rubble %d fragments, %d moving, %d sunk into the board".format(
+            u, finished, if (scene.tier < 2) "after %.2fs".format(t - finished) else "not reached in 6 s",
+            rub.chunks.size, rub.chunks.count { !it.sleeping }, sunk()))
+        run(1f)
+    }
+    println("pacing: seconds at tier 0/1/2 = %.1f / %.1f / %.1f".format(spent[0], spent[1], spent[2]))
+    println("pacing: %d frames and %d shadow passes in %.1f s, where a steady 60 a second draws %d of each".format(
+        frames, shadows, t, kotlin.math.round(t * 60f).toInt()))
 }

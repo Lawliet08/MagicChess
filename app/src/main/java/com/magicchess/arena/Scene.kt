@@ -265,8 +265,38 @@ class Scene(var listener: SceneListener) {
     // ---- frame pacing
     private var slowTime = 0f
     private var paceTime = 0f
+    private var holdLively = 1f
+    private var shadowStale = true
+    private var shadowAge = 0f
+    private var cooled = 0
+    private var coolTarget = 0
 
     val busy get() = anims.isNotEmpty() || pending.isNotEmpty()
+
+    /**
+     * How often the view needs a new frame, read by its pacer: 2 while statues move or fight, rubble
+     * tumbles or the camera travels; 1 while a selection or check marker pulses; 0 when only the
+     * braziers and the dust drift.
+     */
+    @Volatile var tier = 2
+        private set
+
+    /** Set by the view while a warm phone holds full-rate frames to 30 a second. */
+    @Volatile var halfRate = false
+
+    /** Something outside changed the board or the camera: draw at full rate for a moment. */
+    fun wake(seconds: Float = 1.2f) {
+        holdLively = max(holdLively, seconds)
+        tier = 2
+    }
+
+    /**
+     * Lowers the rendering cost when the phone reports heat ([level] is the platform's thermal
+     * status): moderate drops to 2x multisampling, severe also lowers the resolution.
+     */
+    fun coolDown(level: Int) {
+        coolTarget = max(coolTarget, if (level >= 3) 2 else if (level >= 2) 1 else 0)
+    }
 
     /** Debug switches for the desktop preview: 1 sprites, 2 floor, 4 hall, 8 statues off. */
     var debugOff = 0
@@ -299,6 +329,7 @@ class Scene(var listener: SceneListener) {
         world = w
         Ground.frameHalf = w.frameHalf
         pebbleVao = w.pieces.instancedVao(r.pebbleVbo, 3)
+        shadowStale = true
         glReady = true
     }
 
@@ -306,6 +337,7 @@ class Scene(var listener: SceneListener) {
         viewW = max(1, w)
         viewH = max(1, h)
         if (glReady) r.resize(viewW, viewH)
+        cooled = 0 // the renderer starts again from full quality; frame() reapplies any cooling
     }
 
     // ------------------------------------------------------------------ board state
@@ -331,6 +363,7 @@ class Scene(var listener: SceneListener) {
             val p = board[sq]
             statues[sq] = if (p == 0) null else newStatue(Piece.type(p), Piece.color(p), sqX(sq), sqZ(sq))
         }
+        shadowStale = true
     }
 
     fun setCameraSide(color: Int) {
@@ -774,7 +807,8 @@ class Scene(var listener: SceneListener) {
             val o = f.bone * 16
             for (col in 0 until 3) for (row in 0 until 3) rot[col * 3 + row] = v.bones[o + col * 4 + row] / sc
             quatFromMatrix(rot, c.q)
-            c.hull = FloatArray(f.hull.size) { k -> (f.hull[k] - (if (k % 3 == 0) f.cx else if (k % 3 == 1) f.cy else f.cz)) * sc }
+            // the baker stores hull points relative to the fragment's centroid already
+            c.hull = FloatArray(f.hull.size) { k -> f.hull[k] * sc }
             c.radius = f.radius * sc
             val gyr = max(0.015f, c.radius * 0.6f)
             c.invMass = 1f
@@ -1242,7 +1276,12 @@ class Scene(var listener: SceneListener) {
 
     fun frame(dt: Float) {
         if (!glReady) return
-        val real = min(max(dt, 0f), 0.05f)
+        while (cooled < coolTarget) {
+            if (!r.degrade()) { coolTarget = cooled; break }
+            cooled++
+        }
+        // idle frames come slowly, so a step can be up to a tenth of a second
+        val real = min(max(dt, 0f), 0.1f)
         simulate(real)
         render()
         pace(real)
@@ -1255,11 +1294,13 @@ class Scene(var listener: SceneListener) {
         update(real * scale, real)
     }
 
-    /** Steps rendering quality down if frames stay slow. */
+    /** Steps rendering quality down if frames stay slow. Only full-rate frames count: idle ones are slow on purpose. */
     private fun pace(dt: Float) {
         paceTime += dt
-        if (paceTime < 4f) return
-        if (dt > 0.034f) slowTime += dt else slowTime = max(0f, slowTime - dt * 0.5f)
+        if (paceTime < 4f || tier < 2) return
+        // a frame counts as slow when it misses the pacer's rate by a whole display refresh or more
+        val slow = if (halfRate) 0.045f else 0.034f
+        if (dt > slow) slowTime += dt else slowTime = max(0f, slowTime - dt * 0.5f)
         if (slowTime > 2.5f) {
             slowTime = 0f
             r.degrade()
@@ -1288,7 +1329,10 @@ class Scene(var listener: SceneListener) {
         }
         for (s in doomed) updateStatue(s, dt)
 
+        val chunksBefore = rubble.chunks.size
+        val pebblesBefore = rubble.pebbles
         rubble.update(dt, colliders)
+        if (rubble.chunks.size != chunksBefore || rubble.pebbles != pebblesBefore) shadowStale = true
         ambient(dt)
         particles.update(dt)
 
@@ -1302,6 +1346,28 @@ class Scene(var listener: SceneListener) {
         trauma = max(0f, trauma - real * 1.4f)
         flash = max(0f, flash - real * 3.5f)
         aberrKick = max(0f, aberrKick - real * 3f)
+
+        shadowAge += real
+        holdLively = max(0f, holdLively - real)
+        tier = when {
+            needsFullRate() -> 2
+            selected >= 0 || checkSq >= 0 -> 1
+            else -> 0
+        }
+    }
+
+    private fun needsFullRate(): Boolean {
+        if (holdLively > 0f || busy || hitStop > 0f || doomed.isNotEmpty() || rubble.moving) return true
+        if (trauma > 0.002f || flash > 0.002f || aberrKick > 0.002f) return true
+        if (abs(battleMix - (if (battle) 1f else 0f)) > 0.002f) return true
+        if (abs(focusX - (if (battle) battleX else 0f)) > 0.004f || abs(focusZ - (if (battle) battleZ else 0f)) > 0.004f ||
+            abs(focusY - (if (battle) battleY else 0.3f)) > 0.004f) return true
+        if (abs(wrapAngle(camYawTarget - camYaw)) > 0.003f) return true
+        for (s in statues) {
+            if (s == null) continue
+            if (abs(s.gait - s.gaitTarget) > 0.02f || abs(s.lookYaw) > 0.02f || s.wobble > 0f) return true
+        }
+        return false
     }
 
     private fun updateStatue(s: Statue, dt: Float) {
@@ -1685,12 +1751,16 @@ class Scene(var listener: SceneListener) {
         r.pebbleBuf.clear()
         val pebbles = rubble.writePebbles(r.pebbleBuf)
         r.uploadPebbles(pebbles)
-        if (r.beginShadow(fp)) {
+        // The moonlight never moves, so its 2048x2048 shadow map only needs redrawing while statues
+        // or rubble move; idle statues only breathe, which a refresh every two seconds keeps up with.
+        if ((shadowStale || tier >= 2 || shadowAge > 2f) && r.beginShadow(fp)) {
             drawHall(r.depthRigid, true)
             drawStatues(r.depthSkin, true)
             drawChunks(r.depthRigid, true)
             drawPebbles(r.depthInst, true, pebbles)
             r.endShadow()
+            shadowStale = false
+            shadowAge = 0f
         }
         r.beginMain(fp)
         if (debugOff and 8 == 0) drawStatues(r.stoneSkin, false)
