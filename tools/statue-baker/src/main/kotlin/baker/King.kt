@@ -23,7 +23,7 @@ val KING_RIG = Rig(
     b("footR", "shinR", -0.088, 0.07, -0.01),
 )
 
-/** Warrior king: crown, long beard, fur-collared cloak, surcoat, greatsword resting point-down. */
+/** Warrior king: arched crown with orb and cross, long beard, fur-collared cloak, surcoat, greatsword resting point-down. */
 fun sculptKing(): Sculpt {
     val sc = Sculpt("king", KING_RIG)
     sc.seed = 61
@@ -102,22 +102,48 @@ fun sculptKing(): Sculpt {
     sc.add("head", Mat.HAIR, strands(hair, v(0.0, -1.0, -0.3), 110.0, 0.003, 2.0), 0.01, WeightFn { _, y, _ ->
         Triple(sc.bone("head"), sc.bone("chest"), smoothstep(1.12, 1.2, y))
     })
-    // crown: circlet with fleurons and gems
+    // imperial crown: a circlet with crosses and fleurons, two arches over a velvet cap, an orb and a cross
     val crownY = 1.3
-    sc.add("head", Mat.GILD, Revolve(v(0.0, 0.0, 0.004), prof(0.074, crownY - 0.012, 0.085, crownY - 0.014, 0.087, crownY + 0.028, 0.08, crownY + 0.03, 0.074, crownY + 0.02), ex = 1.0, ez = 1.05), 0.004)
+    val cz = 0.004
+    sc.add("head", Mat.GILD, Revolve(v(0.0, 0.0, cz), prof(0.074, crownY - 0.012, 0.086, crownY - 0.014, 0.089, crownY + 0.038, 0.082, crownY + 0.042, 0.074, crownY + 0.03), ex = 1.0, ez = 1.05), 0.004)
     for (i in 0 until 8) {
         val a = Math.toRadians(i * 45.0)
-        val r = 0.083
-        val base = v(r * sin(a), crownY + 0.025, 0.004 + r * 1.05 * cos(a))
+        val r = 0.085
+        val base = v(r * sin(a), crownY + 0.036, cz + r * 1.05 * cos(a))
         val out = v(sin(a), 0.0, cos(a))
-        val tall = if (i % 2 == 0) 0.07 else 0.045
-        // fleuron: central petal and two side lobes
-        sc.add("head", Mat.GILD, Place(Blade(tall, 0.018, 0.005, { t -> 0.016 * (1 - t) + 0.01 * sin(t * 3.14) }, { 0.0045 }), base, M3.alongY(UP + out * 0.18, out cross UP)), 0.004)
-        sc.add("head", Mat.GILD, sph(base.add(0.0, tall * 0.92, 0.0) + out * (tall * 0.16), 0.0085), 0.003)
-        sc.add("head", Mat.EMBER, sph(v(0.088 * sin(a + 0.39), crownY + 0.008, 0.004 + 0.088 * 1.05 * cos(a + 0.39)), 0.0062), 0.002)
+        if (i % 2 == 0) {
+            // cross pattee standing on the band
+            val rot = M3.alongY(UP + out * 0.12, out cross UP)
+            sc.add("head", Mat.GILD, Place(RBox(ORIGIN, V3(0.0075, 0.03, 0.0045), 0.002), base + rot.mul(V3(0.0, 0.03, 0.0)), rot), 0.003)
+            sc.add("head", Mat.GILD, Place(RBox(ORIGIN, V3(0.022, 0.0075, 0.0045), 0.002), base + rot.mul(V3(0.0, 0.034, 0.0)), rot), 0.003)
+        } else {
+            sc.add("head", Mat.GILD, Place(Blade(0.045, 0.016, 0.0045, { t -> 0.014 * (1 - t) + 0.008 * sin(t * 3.14) }, { 0.0042 }), base, M3.alongY(UP + out * 0.2, out cross UP)), 0.004)
+        }
+        sc.add("head", Mat.EMBER, sph(v(0.09 * sin(a + 0.39), crownY + 0.012, cz + 0.09 * 1.05 * cos(a + 0.39)), 0.0062), 0.002)
     }
-    // velvet cap inside the crown
-    sc.add("head", Mat.CLOTH, ell(hc.add(0.0, 0.07, -0.002), 0.07, 0.05, 0.072), 0.01)
+    // velvet cap filling the arches
+    sc.add("head", Mat.CLOTH, ell(hc.add(0.0, 0.085, -0.002), 0.074, 0.088, 0.076), 0.012)
+    // two arches crossing over the top, beaded with pearls
+    val archTop = crownY + 0.17
+    for (axis in 0 until 2) {
+        var prev: V3? = null
+        for (k in 0..16) {
+            val th = Math.PI * k / 16
+            val rr = 0.083 * cos(th)
+            val p = if (axis == 0) v(rr, crownY + 0.038 + (archTop - crownY - 0.038) * sin(th), cz)
+                    else v(0.0, crownY + 0.038 + (archTop - crownY - 0.038) * sin(th), cz + rr * 1.05)
+            if (prev != null) sc.add("head", Mat.GILD, cap(prev, p, 0.0075), 0.003)
+            if (k % 2 == 1) sc.add("head", Mat.GILD, sph(p, 0.0095), 0.002)
+            prev = p
+        }
+    }
+    // orb and cross on top
+    val orbC = v(0.0, archTop + 0.026, cz)
+    sc.add("head", Mat.GILD, sph(orbC, 0.026), 0.004)
+    sc.add("head", Mat.GILD, tor(orbC, 0.026, 0.004), 0.002)
+    sc.add("head", Mat.GILD, box(orbC.add(0.0, 0.07, 0.0), 0.0085, 0.05, 0.0085, 0.003), 0.003)
+    sc.add("head", Mat.GILD, box(orbC.add(0.0, 0.086, 0.0), 0.033, 0.0085, 0.0085, 0.003), 0.003)
+    for (e in listOf(v(0.0, 0.124, 0.0), v(0.036, 0.086, 0.0), v(-0.036, 0.086, 0.0))) sc.add("head", Mat.GILD, sph(orbC + e, 0.009), 0.002)
 
     // ---------------- arms in mail with gauntlets
     sides { s, sd ->

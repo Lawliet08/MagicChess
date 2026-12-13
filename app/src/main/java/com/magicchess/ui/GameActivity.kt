@@ -6,6 +6,9 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.widget.Button
 import android.widget.TextView
 import com.magicchess.R
@@ -25,16 +28,13 @@ class GameActivity : Activity(), ArenaCallbacks {
         const val EXTRA_MODE_AI = "mode_ai"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_HUMAN = "human"
-        private val LEVEL_NAMES = arrayOf("Easy", "Medium", "Hard")
         private val GLYPH = arrayOf("", "♟︎", "♞︎", "♝︎", "♜︎", "♛︎", "♚︎")
         private val VALUE = intArrayOf(0, 1, 3, 3, 5, 9, 0)
-        private val PIECE_NAMES = arrayOf("", "Pawn", "Knight", "Bishop", "Rook", "Queen", "King")
         private const val WHITE_TRAY = 0xFFFFF4D6.toInt()
         private const val BLACK_TRAY = 0xFFA4ABB8.toInt()
     }
 
     private lateinit var arena: ArenaView
-    private lateinit var status: TextView
     private lateinit var topName: TextView
     private lateinit var topTray: TextView
     private lateinit var bottomName: TextView
@@ -48,7 +48,7 @@ class GameActivity : Activity(), ArenaCallbacks {
     private val worker = Executors.newSingleThreadExecutor()
 
     private var vsAi = true
-    private var level = 1
+    private var level = 2
     private var human = Piece.WHITE
     private lateinit var ai: ChessAI
 
@@ -64,12 +64,11 @@ class GameActivity : Activity(), ArenaCallbacks {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_game)
         vsAi = intent.getBooleanExtra(EXTRA_MODE_AI, true)
-        level = intent.getIntExtra(EXTRA_LEVEL, 1)
+        level = intent.getIntExtra(EXTRA_LEVEL, 2).coerceIn(0, ChessAI.LEVELS.size - 1)
         human = intent.getIntExtra(EXTRA_HUMAN, Piece.WHITE)
         ai = ChessAI.forLevel(level)
 
         arena = findViewById(R.id.arena)
-        status = findViewById(R.id.status)
         topName = findViewById(R.id.topName)
         topTray = findViewById(R.id.topTray)
         bottomName = findViewById(R.id.bottomName)
@@ -127,9 +126,8 @@ class GameActivity : Activity(), ArenaCallbacks {
         sfx.play(s)
     }
 
-    override fun onImpact(attackerType: Int, victimType: Int) {
-        showBanner("${PIECE_NAMES[attackerType]} takes ${PIECE_NAMES[victimType].lowercase()}")
-    }
+    // Captures are not announced in text: the fight on the board says it.
+    override fun onImpact(attackerType: Int, victimType: Int) {}
 
     override fun onGlError(msg: String) {
         if (isFinishing || isDestroyed) return
@@ -214,9 +212,6 @@ class GameActivity : Activity(), ArenaCallbacks {
             setBoard(board)
             setCameraSide(side)
         }
-        val bottom = if (vsAi) human else Piece.WHITE
-        bottomName.text = playerName(bottom)
-        topName.text = playerName(-bottom)
         pushHighlights()
         refresh()
         maybeAiMove()
@@ -225,8 +220,8 @@ class GameActivity : Activity(), ArenaCallbacks {
     private fun playerName(color: Int): String {
         val side = if (color == Piece.WHITE) "White" else "Black"
         return if (!vsAi) side
-        else if (color == human) "You ($side)"
-        else "Computer ($side) · ${LEVEL_NAMES[level]}"
+        else if (color == human) "You · $side"
+        else "Computer · ${ChessAI.LEVELS[level]}"
     }
 
     private fun playMove(m: Move) {
@@ -275,9 +270,10 @@ class GameActivity : Activity(), ArenaCallbacks {
         refresh()
         val gen = generation
         val pos = game.pos
+        val before = game.positions.dropLast(1)
         val started = System.currentTimeMillis()
         worker.execute {
-            val m = try { ai.bestMove(pos) } catch (_: Throwable) { pos.legalMoves().firstOrNull() }
+            val m = try { ai.bestMove(pos, before) } catch (_: Throwable) { pos.legalMoves().firstOrNull() }
             val wait = (450 - (System.currentTimeMillis() - started)).coerceAtLeast(0)
             main.postDelayed({
                 if (gen != generation || isFinishing) return@postDelayed
@@ -371,21 +367,9 @@ class GameActivity : Activity(), ArenaCallbacks {
     // ----------------------------------------------------------------- hud
 
     private fun refresh() {
-        val pos = game.pos
-        val sideName = if (pos.side == Piece.WHITE) "White" else "Black"
-        status.text = when {
-            ended -> when (game.status()) {
-                GameStatus.CHECKMATE -> "Checkmate · ${if (pos.side == Piece.WHITE) "Black" else "White"} wins"
-                else -> "Draw"
-            }
-            thinking -> "Computer is thinking…"
-            vsAi && pos.side != human -> "Computer's move"
-            vsAi && pos.inCheck() -> "Check · your move"
-            vsAi -> "Your move"
-            pos.inCheck() -> "Check · $sideName to move"
-            else -> "$sideName to move"
-        }
         val bottom = if (vsAi) human else Piece.WHITE
+        nameLabel(bottomName, bottom)
+        nameLabel(topName, -bottom)
         bottomTray.text = tray(-bottom, bottom)
         topTray.text = tray(bottom, -bottom)
         bottomTray.setTextColor(if (-bottom == Piece.WHITE) WHITE_TRAY else BLACK_TRAY)
@@ -397,7 +381,27 @@ class GameActivity : Activity(), ArenaCallbacks {
             if (i % 2 == 0) sb.append(i / 2 + 1).append(". ")
             sb.append(game.describe(i)).append(' ')
         }
-        moveLog.text = if (sb.isEmpty()) "Tap a piece, then a highlighted square. Drag to turn the board, pinch to zoom." else sb.toString().trim()
+        moveLog.text = if (sb.isEmpty()) "Tap a piece, then a square · drag to turn · pinch to zoom" else sb.toString().trim()
+    }
+
+    /** A player's name, lit with a gold dot while it is their move; no separate status line. */
+    private fun nameLabel(view: TextView, color: Int) {
+        val pos = game.pos
+        val toMove = !ended && pos.side == color
+        val sb = SpannableStringBuilder()
+        if (toMove) {
+            sb.append("●  ")
+            sb.setSpan(ForegroundColorSpan(getColor(R.color.gold)), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        sb.append(playerName(color))
+        when {
+            ended -> if (game.status() == GameStatus.CHECKMATE && pos.side == -color) sb.append(" · wins")
+            !toMove -> {}
+            thinking -> sb.append(" · thinking…")
+            pos.inCheck() -> sb.append(" · check")
+        }
+        view.text = sb
+        view.setTextColor(getColor(if (toMove) R.color.text else R.color.text_dim))
     }
 
     private fun tray(capturedColor: Int, ownerColor: Int): String {

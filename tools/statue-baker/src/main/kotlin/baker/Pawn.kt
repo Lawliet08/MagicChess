@@ -99,7 +99,7 @@ val PAWN_RIG = Rig(
     b("footR", "shinR", -0.07, 0.05, -0.008),
 )
 
-/** Footman: nasal helm, mail hauberk, cloak, round shield and a tall spear. */
+/** Footman: kettle hat, mail hauberk, cloak, round shield and a spear. */
 fun sculptPawn(): Sculpt {
     val sc = Sculpt("pawn", PAWN_RIG)
     sc.seed = 11
@@ -166,17 +166,18 @@ fun sculptPawn(): Sculpt {
     sc.add("head", Mat.MAIL, Subtract(coif, opening, 0.008), 0.01, WeightFn { _, y, _ ->
         Triple(sc.bone("head"), sc.bone("chest"), smoothstep(0.81, 0.86, y))
     })
-    // helmet: conical spangenhelm with brow band, ribs and nasal
-    val helm = Revolve(v(0.0, 0.0, 0.004), prof(0.0, 0.924, 0.071, 0.924, 0.0725, 0.94, 0.068, 0.962, 0.054, 0.984, 0.032, 1.0, 0.009, 1.012, 0.0, 1.014), ex = 0.93, ez = 1.0)
+    // helmet: a kettle hat, a round dome with a wide sloping brim and a riveted band
+    val helm = Revolve(v(0.0, 0.0, 0.004), prof(0.0, 0.93, 0.07, 0.93, 0.121, 0.9, 0.128, 0.903, 0.127, 0.909, 0.078, 0.94,
+        0.076, 0.962, 0.067, 0.985, 0.048, 1.002, 0.022, 1.011, 0.0, 1.013), ex = 0.95, ez = 1.0)
     sc.add("head", Mat.ARMOR, helm, 0.004)
-    sc.add("head", Mat.ARMOR, Revolve(v(0.0, 0.0, 0.004), prof(0.066, 0.921, 0.0765, 0.921, 0.0775, 0.931, 0.0765, 0.941, 0.066, 0.941), ex = 0.93, ez = 1.0), 0.003)
-    for (a in listOf(45.0, 135.0, 225.0, 315.0)) {
-        val r = Math.toRadians(a)
-        val p0 = v(0.07 * 0.93 * kotlin.math.sin(r), 0.94, 0.004 + 0.07 * kotlin.math.cos(r))
-        val p1 = v(0.03 * 0.93 * kotlin.math.sin(r), 0.999, 0.004 + 0.03 * kotlin.math.cos(r))
-        sc.add("head", Mat.ARMOR, cap(p0, p1, 0.0045), 0.003)
+    sc.add("head", Mat.ARMOR, Revolve(v(0.0, 0.0, 0.004), prof(0.072, 0.938, 0.081, 0.938, 0.0815, 0.95, 0.08, 0.956, 0.072, 0.956), ex = 0.95, ez = 1.0), 0.003)
+    for (i in 0 until 10) {
+        val a = Math.toRadians(i * 36.0)
+        sc.add("head", Mat.IRON, sph(v(0.0815 * 0.95 * kotlin.math.sin(a), 0.947, 0.004 + 0.0815 * kotlin.math.cos(a)), 0.0042), 0.001)
     }
-    sc.add("head", Mat.ARMOR, box(v(0.0, 0.905, 0.0785), 0.0075, 0.026, 0.0045, 0.003, M3.rx(-10.0)), 0.003)
+    // a ridge over the crown of the dome
+    sc.add("head", Mat.ARMOR, Place(Torus(ORIGIN, 0.072, 0.0042), v(0.0, 0.94, 0.004), M3.rz(90.0)).and(
+        Field(v(-0.1, 0.93, -0.1), v(0.1, 1.03, 0.1)) { _, y, _ -> 0.955 - y }, 0.0), 0.003)
 
     // ---------------- arms
     sides { s, sd ->
@@ -202,12 +203,13 @@ fun sculptPawn(): Sculpt {
     // ---------------- spear (follows the right hand)
     val sx = fistR.x; val sz = fistR.z
     val spearW = rigid(sc, "handR")
-    sc.add("handR", Mat.WOOD, cyl(v(sx, 0.012, sz), v(sx, 1.225, sz), 0.0115, 0.003), 0.003, spearW)
+    val shaftTop = 1.0
+    sc.add("handR", Mat.WOOD, cyl(v(sx, 0.012, sz), v(sx, shaftTop, sz), 0.0115, 0.003), 0.003, spearW)
     sc.add("handR", Mat.IRON, rc(v(sx, 0.008, sz), v(sx, 0.05, sz), 0.0105, 0.013), 0.003, spearW)
     sc.add("handR", Mat.LEATHER, bands(cyl(v(sx, 0.44, sz), v(sx, 0.56, sz), 0.0135, 0.003), 0.012, 0.0016), 0.003, spearW)
-    sc.add("handR", Mat.IRON, rc(v(sx, 1.2, sz), v(sx, 1.26, sz), 0.0138, 0.0095), 0.004, spearW)
-    sc.add("handR", Mat.IRON, tor(v(sx, 1.205, sz), 0.0135, 0.0035), 0.002, spearW)
-    sc.add("handR", Mat.IRON, Blade(0.15, 0.03, 0.008, leaf(0.028, 0.3)) { t -> 0.0075 * (1 - t * 0.6) }.at(v(sx, 1.245, sz), M3.ry(25.0)), 0.004, spearW)
+    sc.add("handR", Mat.IRON, rc(v(sx, shaftTop - 0.025, sz), v(sx, shaftTop + 0.035, sz), 0.0138, 0.0095), 0.004, spearW)
+    sc.add("handR", Mat.IRON, tor(v(sx, shaftTop - 0.02, sz), 0.0135, 0.0035), 0.002, spearW)
+    sc.add("handR", Mat.IRON, Blade(0.15, 0.03, 0.008, leaf(0.028, 0.3)) { t -> 0.0075 * (1 - t * 0.6) }.at(v(sx, shaftTop + 0.02, sz), M3.ry(25.0)), 0.004, spearW)
 
     // ---------------- round shield on the left side, facing front-left
     val sn = v(0.6, 0.0, 0.8).norm()

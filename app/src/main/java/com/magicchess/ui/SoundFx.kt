@@ -22,7 +22,7 @@ class SoundFx {
             tracks[Sfx.STOMP] = build(stomp())
             tracks[Sfx.SWING] = build(whoosh())
             tracks[Sfx.SHATTER] = build(shatter())
-            tracks[Sfx.BOLT] = build(bolt())
+            tracks[Sfx.CLANG] = build(clang())
             tracks[Sfx.CHECK] = build(chime(floatArrayOf(659f, 988f), 0.6f))
             tracks[Sfx.VICTORY] = build(chime(floatArrayOf(523f, 659f, 784f, 1047f, 1319f), 1.6f, 0.6f))
             tracks[Sfx.SELECT] = build(chime(floatArrayOf(1568f), 0.12f, 0.15f))
@@ -131,17 +131,26 @@ class SoundFx {
         return toPcm(b, 0.85f)
     }
 
-    private fun bolt(): ShortArray {
-        val n = (rate * 0.6).toInt()
+    /** Weapon meeting a guard: a sharp knock with a short, slightly detuned ring. */
+    private fun clang(): ShortArray {
+        val n = (rate * 0.45).toInt()
         val b = FloatArray(n)
-        var phase = 0.0
+        val partials = floatArrayOf(1180f, 1730f, 2470f, 3390f)
+        val decay = floatArrayOf(11f, 15f, 21f, 28f)
+        val amp = floatArrayOf(0.5f, 0.38f, 0.26f, 0.16f)
+        var hp = 0f
+        var prev = 0f
         for (i in 0 until n) {
             val t = i.toFloat() / rate
-            val f = 300 + 1400 * t + 80 * sin(2 * PI * 30 * t)
-            phase += 2 * PI * f / rate
-            b[i] = (sin(phase).toFloat() * 0.6f + noise() * 0.3f) * exp(-t * 3f) * (t / 0.03f).coerceAtMost(1f)
+            val x = noise()
+            hp = 0.7f * (hp + x - prev)
+            prev = x
+            var ring = 0f
+            for (k in partials.indices) ring += sin(2 * PI * partials[k] * t).toFloat() * amp[k] * exp(-t * decay[k])
+            val knock = sin(2 * PI * 210 * t).toFloat() * exp(-t * 45f)
+            b[i] = hp * exp(-t * 120f) * 1.2f + ring + knock * 0.6f
         }
-        return toPcm(b, 0.5f)
+        return toPcm(b, 0.55f)
     }
 
     /** A stone foot set down on stone: a dull knock with a little grit. */

@@ -18,12 +18,12 @@ class StatueSpec(
 )
 
 val STATUES = listOf(
-    StatueSpec("pawn", ::sculptPawn, 0.0042, 9000, 2600, 22, 0.9, 1.05),
+    StatueSpec("pawn", ::sculptPawn, 0.0042, 9000, 2600, 22, 0.9, 1.2),
     StatueSpec("rook", ::sculptRook, 0.0045, 9000, 2600, 26, 0.8, 1.1),
-    StatueSpec("knight", ::sculptKnight, 0.0042, 14000, 4000, 30, 0.95, 1.25),
-    StatueSpec("bishop", ::sculptBishop, 0.0042, 10000, 3000, 26, 1.03, 1.4),
-    StatueSpec("queen", ::sculptQueen, 0.0042, 11000, 3200, 28, 1.12, 1.4),
-    StatueSpec("king", ::sculptKing, 0.0045, 12000, 3500, 32, 1.24, 1.45),
+    StatueSpec("knight", ::sculptKnight, 0.0042, 14000, 4000, 30, 0.95, 1.32),
+    StatueSpec("bishop", ::sculptBishop, 0.0042, 10000, 3000, 26, 1.1, 1.45),
+    StatueSpec("queen", ::sculptQueen, 0.0042, 11000, 3200, 28, 1.18, 1.42),
+    StatueSpec("king", ::sculptKing, 0.0045, 12000, 3500, 32, 1.32, 1.62),
 )
 
 fun main(args: Array<String>) {

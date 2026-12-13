@@ -24,6 +24,29 @@ val BISHOP_RIG = Rig(
     b("shinR", "thighR", -0.07, 0.32, 0.015),
 )
 
+/**
+ * Bishop's mitre standing on a band at [base]: front and back panels with an ogee point (half width [a0]
+ * and half depth [b0] at the band, [hgt] tall), split by a cleft that opens toward the top. [grow] pads the
+ * whole shape outward, for gilded bands laid over it.
+ */
+fun mitreShape(base: V3, a0: Double, b0: Double, hgt: Double, cleft: Double, grow: Double = 0.0): Shape {
+    val r = (hgt * hgt + a0 * a0) / (2 * a0)
+    val pad = 0.02 + grow
+    return Field(base.add(-a0 - pad, -pad, -b0 - pad), base.add(a0 + pad, hgt + pad, b0 + pad)) { x, y, z ->
+        val h = y - base.y
+        val t = clamp(h / hgt, 0.0, 1.0)
+        val th = t * hgt
+        val a = max(0.003, (a0 - r) + kotlin.math.sqrt(max(0.0, r * r - th * th))) + grow
+        val b = b0 - (b0 - 0.052) * t + grow
+        val lx = x - base.x; val lz = z - base.z
+        val q = kotlin.math.sqrt((lx / a) * (lx / a) + (lz / b) * (lz / b))
+        val dEll = (q - 1.0) * min(a, b)
+        val c = cleft * smoothstep(0.4, 0.97, t) - grow
+        val dCleft = if (c > 0.0) c - abs(lz) else -1.0
+        max(max(dEll, -h - grow), max(dCleft, h - hgt - grow))
+    }
+}
+
 /** Wide bell sleeve from shoulder to wrist, open at the end. */
 private fun sleeve(sc: Sculpt, s: Double, sd: String, mat: Int, rEnd: Double = 0.07) {
     val sh = sc.p("arm$sd"); val el = sc.p("fore$sd"); val wr = sc.p("hand$sd")
@@ -39,7 +62,7 @@ private fun sleeve(sc: Sculpt, s: Double, sd: String, mat: Int, rEnd: Double = 0
     sc.add("fore$sd", Mat.SKIN, rc(el.lerp(wr, 0.5), wr, 0.026, 0.021), 0.006)
 }
 
-/** Hooded priest with crozier, holding a heavy book to his chest. */
+/** Bearded priest in a tall mitre, with a crozier, holding a heavy book to his chest. */
 fun sculptBishop(): Sculpt {
     val sc = Sculpt("bishop", BISHOP_RIG)
     sc.seed = 31
@@ -71,25 +94,48 @@ fun sculptBishop(): Sculpt {
         sc.add("pelvis", Mat.LEATHER, sph(knot.lerp(end, 0.5), 0.0105), 0.003)
     }
 
-    // ---------------- short shoulder cape (mozzetta) with a hood up
+    // ---------------- short shoulder cape (mozzetta)
     val capeOuter = Revolve(v(0.0, 0.0, -0.006), prof(0.0, 0.74, 0.205, 0.74, 0.19, 0.84, 0.16, 0.92, 0.09, 0.995, 0.0, 1.0),
         radial = folds(9, 0.016, 13, 2.0), radialMax = 0.016, ex = 1.0, ez = 0.88)
     val cape = Shell(capeOuter, 0.009).and(Field(v(-0.3, 0.7, -0.3), v(0.3, 1.05, 0.3)) { x, y, _ -> 0.75 - y + 0.01 * sin(x * 35.0) }, 0.004)
+        .minus(cyl(v(0.0, 0.94, -0.008), v(0.0, 1.1, -0.008), 0.056), 0.01)
     sc.add("chest", Mat.CLOTH, cape, 0.01, rigid(sc, "chest"))
-    // hood around the head with a deep opening
     val hc = v(0.0, 1.05, 0.004)
-    val hoodSolid = group(0.03,
-        ell(hc.add(0.0, 0.01, -0.012), 0.085, 0.093, 0.09),
-        ell(hc.add(0.0, 0.03, -0.07), 0.055, 0.075, 0.06, M3.rx(30.0)),
-        rc(v(0.0, 0.975, -0.02), hc.add(0.0, -0.01, -0.01), 0.088, 0.08),
-    )
-    val hoodOpening = group(0.02,
-        ell(hc.add(0.0, -0.012, 0.085), 0.058, 0.08, 0.075),
-        ell(hc.add(0.0, -0.07, 0.07), 0.05, 0.05, 0.06),
-    )
-    val hood = Displace(hoodSolid.minus(hoodOpening, 0.012), 0.006, 0.02) { x, y, z -> 0.004 * Noise.perlin(x * 30.0, y * 30.0, z * 30.0) }
-    sc.add("head", Mat.CLOTH, hood, 0.012, WeightFn { _, y, _ -> Triple(sc.bone("head"), sc.bone("chest"), smoothstep(0.96, 1.02, y)) })
-    // face inside the hood: aged, with a long beard
+    // neck rising out of the shoulder cape
+    sc.add("head", Mat.SKIN, rc(v(0.0, 0.94, -0.012), v(0.0, 1.02, 0.0), 0.042, 0.038), 0.015,
+        WeightFn { _, y, _ -> Triple(sc.bone("head"), sc.bone("chest"), smoothstep(0.95, 1.0, y)) })
+    // hair below the mitre, and ears
+    val hair = group(0.02,
+        ell(hc.add(0.0, 0.004, -0.022), 0.064, 0.064, 0.058),
+        ell(hc.add(0.0, -0.035, -0.04), 0.058, 0.05, 0.042),
+    ).minus(ell(hc.add(0.0, -0.01, 0.062), 0.062, 0.085, 0.06), 0.015)
+    sc.add("head", Mat.HAIR, strands(hair, v(0.0, -1.0, -0.3), 120.0, 0.0025, 5.0), 0.01)
+    sides { s, _ -> sc.add("head", Mat.SKIN, ell(hc.add(0.061 * s, -0.008, -0.002), 0.011, 0.02, 0.013), 0.006) }
+    // tall mitre with gilded bands and a gem, two lappets hanging behind
+    val mBase = hc.add(0.0, 0.028, -0.002)
+    val mA = 0.071; val mB = 0.074; val mH = 0.22; val mCleft = 0.038
+    val headW = rigid(sc, "head")
+    sc.add("head", Mat.CLOTH, Displace(mitreShape(mBase, mA, mB, mH, mCleft), 0.002, 0.01) { x, y, z ->
+        0.0015 * Noise.perlin(x * 50.0, y * 50.0, z * 50.0)
+    }, 0.004, headW)
+    val band = mitreShape(mBase, mA, mB, mH, mCleft, grow = 0.0035)
+    sc.add("head", Mat.GILD, band.and(Field(mBase.add(-0.2, -0.03, -0.2), mBase.add(0.2, 0.05, 0.2)) { _, y, _ ->
+        max(y - (mBase.y + 0.032), mBase.y - 0.006 - y)
+    }), 0.002, headW)
+    sc.add("head", Mat.GILD, band.and(Field(mBase.add(-0.03, -0.01, -0.2), mBase.add(0.03, mH + 0.02, 0.2)) { x, _, _ ->
+        abs(x - mBase.x) - 0.012
+    }), 0.002, headW)
+    sc.add("head", Mat.EMBER, sph(mBase.add(0.0, 0.016, mB + 0.004), 0.0085), 0.002, headW)
+    sides { s, _ ->
+        val top = mBase.add(0.033 * s, 0.012, -mB + 0.004)
+        val bot = mBase.add(0.042 * s, -0.2, -mB - 0.03)
+        val dir = bot - top
+        val lap = box(top.lerp(bot, 0.5), 0.016, dir.len() / 2, 0.0035, 0.003, M3.alongY(dir, XA))
+        val lapW = WeightFn { _, y, _ -> Triple(sc.bone("head"), sc.bone("chest"), smoothstep(0.93, 1.06, y)) }
+        sc.add("head", Mat.CLOTH, lap, 0.004, lapW)
+        for (i in -1..1) sc.add("head", Mat.GILD, sph(bot + v(0.009 * i, -0.004, 0.0), 0.0055), 0.002, lapW)
+    }
+    // aged face with a long beard
     sc.add("head", Mat.SKIN, ell(hc.add(0.0, -0.008, 0.004), 0.06, 0.074, 0.066), 0.01)
     Body.face(sc, "head", hc.add(0.0, -0.002, 0.064), 1.2, beard = false)
     val beard = group(0.02,
@@ -165,7 +211,7 @@ val QUEEN_RIG = Rig(
     b("shinR", "thighR", -0.065, 0.36, 0.015),
 )
 
-/** Queen: spiked crown, standing collar, trailing gown and cape, crystal sceptre. */
+/** Queen: tall pearled coronet, standing collar, trailing gown, and a sword held point-down. */
 fun sculptQueen(): Sculpt {
     val sc = Sculpt("queen", QUEEN_RIG)
     sc.seed = 47
@@ -214,31 +260,28 @@ fun sculptQueen(): Sculpt {
     // necklace
     sc.add("chest", Mat.GILD, tor(v(0.0, 1.02, 0.0), 0.05, 0.0045, M3.rx(18.0)), 0.003)
     sc.add("chest", Mat.EMBER, sph(v(0.0, 0.99, 0.052), 0.011), 0.003)
-    // tall spiked crown
-    val cy = 1.19
-    sc.add("head", Mat.GILD, Revolve(v(0.0, 0.0, 0.002), prof(0.058, cy - 0.01, 0.068, cy - 0.012, 0.071, cy + 0.024, 0.064, cy + 0.026, 0.058, cy + 0.018), ex = 1.0, ez = 1.08), 0.004)
-    for (i in 0 until 9) {
-        val a = Math.toRadians(i * 40.0)
+    // tall coronet: a band with ten flaring points, each tipped with a pearl, and a finial in the middle
+    val cy = 1.185
+    sc.add("head", Mat.GILD, Revolve(v(0.0, 0.0, 0.002), prof(0.058, cy - 0.012, 0.07, cy - 0.014, 0.074, cy + 0.036, 0.066, cy + 0.04, 0.058, cy + 0.03), ex = 1.0, ez = 1.08), 0.004)
+    for (i in 0 until 10) {
+        val a = Math.toRadians(i * 36.0)
         val out = v(sin(a), 0.0, cos(a))
-        val base = v(0.066 * sin(a), cy + 0.02, 0.002 + 0.066 * 1.08 * cos(a))
-        val tall = if (i % 2 == 0) 0.12 else 0.075
-        sc.add("head", Mat.GILD, Place(Blade(tall, 0.014, 0.004, { t -> 0.012 * (1 - t) }, { t -> 0.0045 * (1 - t * 0.5) }), base, M3.alongY(UP + out * 0.3, out cross UP)), 0.004)
-        sc.add("head", Mat.EMBER, sph(base.add(0.0, -0.012, 0.0) + out * 0.004, 0.0055), 0.002)
+        val base = v(0.069 * sin(a), cy + 0.034, 0.002 + 0.069 * 1.08 * cos(a))
+        val tall = 0.11
+        val dir = (UP + out * 0.42).norm()
+        sc.add("head", Mat.GILD, rc(base, base + dir * tall, 0.0095, 0.0048), 0.004)
+        sc.add("head", Mat.GILD, sph(base + dir * (tall + 0.008), 0.0125), 0.003)
+        sc.add("head", Mat.EMBER, sph(v(0.075 * sin(a + 0.31), cy + 0.012, 0.002 + 0.075 * 1.08 * cos(a + 0.31)), 0.0058), 0.002)
     }
+    sc.add("head", Mat.CLOTH, ell(hc.add(0.0, 0.07, -0.004), 0.058, 0.05, 0.062), 0.01)
+    sc.add("head", Mat.GILD, rc(v(0.0, cy + 0.06, 0.002), v(0.0, cy + 0.125, 0.002), 0.012, 0.008), 0.006)
+    sc.add("head", Mat.GILD, sph(v(0.0, cy + 0.14, 0.002), 0.016), 0.004)
     // ---------------- Medici collar fanning up behind the head
-    val collarCone = Revolve(v(0.0, 0.0, -0.01), prof(0.0, 1.0, 0.11, 1.0, 0.17, 1.27, 0.0, 1.27), ex = 1.0, ez = 0.85)
-    val collar = Shell(collarCone, 0.0062).and(Field(v(-0.25, 0.98, -0.3), v(0.25, 1.32, 0.1)) { x, y, z ->
-        max(z + 0.035, y - (1.25 - 0.025 * abs(sin(Math.atan2(x, -z) * 9.0))))
+    val collarCone = Revolve(v(0.0, 0.0, -0.01), prof(0.0, 1.0, 0.11, 1.0, 0.15, 1.17, 0.0, 1.17), ex = 1.0, ez = 0.85)
+    val collar = Shell(collarCone, 0.0062).and(Field(v(-0.25, 0.98, -0.3), v(0.25, 1.2, 0.1)) { x, y, z ->
+        max(z + 0.035, y - (1.155 - 0.018 * abs(sin(Math.atan2(x, -z) * 9.0))))
     }, 0.004)
     sc.add("chest", Mat.CLOTH, collar, 0.008, rigid(sc, "chest"))
-    // ---------------- cape from the shoulders to the floor
-    val capeOuter = Revolve(v(0.0, 0.0, -0.035), prof(0.0, 0.0, 0.27, 0.0, 0.23, 0.3, 0.18, 0.65, 0.135, 0.95, 0.115, 1.03, 0.0, 1.05),
-        radial = folds(9, 0.04, 29, 5.0), radialMax = 0.04, ex = 1.05, ez = 0.85)
-    // the front edge sits well behind the arms above the hips, so the arms can lift without dragging cloth
-    val cape = Shell(capeOuter, 0.009).and(Field(v(-0.4, -0.01, -0.5), v(0.4, 1.1, 0.06)) { _, y, z -> z + 0.03 + 0.05 * smoothstep(0.35, 0.65, y) }, 0.01)
-        .and(Field(v(-0.4, -0.01, -0.5), v(0.4, 1.1, 0.4)) { x, y, _ -> 0.008 - y + 0.008 * sin(x * 30.0) }, 0.004)
-    sc.add("chest", Mat.CLOTH, cape, 0.008, hangWeights(sc, "chest", "pelvis", 0.95, 0.4))
-
     // ---------------- arms with long hanging cuffs
     sides { s, sd ->
         val sh = sc.p("arm$sd"); val el = sc.p("fore$sd"); val wr = sc.p("hand$sd")
@@ -261,20 +304,20 @@ fun sculptQueen(): Sculpt {
             -((x - el.x) * s * 0.6 - (z - el.z) * 0.8) - 0.01
         }, 0.006), 0.01, rigid(sc, "fore$sd"))
     }
-    // right hand: sceptre
+    // right hand: an arming sword held point-down at her side
     val spx = -0.135; val spz = 0.19
     Body.fist(sc, "handR", v(spx, 0.75, spz), UP, v(-0.3, 0.0, 1.0), 0.95, Mat.SKIN)
-    val scW = rigid(sc, "handR")
-    sc.add("handR", Mat.GILD, cyl(v(spx, 0.55, spz), v(spx, 1.17, spz), 0.0095, 0.003), 0.003, scW)
-    for (yy in listOf(0.62, 0.92, 1.12)) sc.add("handR", Mat.GILD, tor(v(spx, yy, spz), 0.0105, 0.004), 0.002, scW)
-    sc.add("handR", Mat.GILD, sph(v(spx, 0.548, spz), 0.014), 0.003, scW)
-    sc.add("handR", Mat.GILD, rc(v(spx, 1.16, spz), v(spx, 1.19, spz), 0.01, 0.022), 0.004, scW)
-    sc.add("handR", Mat.EMBER, ell(v(spx, 1.225, spz), 0.026, 0.038, 0.026), 0.002, scW)
-    for (i in 0 until 4) {
-        val a = Math.toRadians(45.0 + i * 90.0)
-        sc.add("handR", Mat.GILD, rc(v(spx + 0.02 * sin(a), 1.19, spz + 0.02 * cos(a)), v(spx + 0.014 * sin(a), 1.262, spz + 0.014 * cos(a)), 0.0045, 0.003), 0.002, scW)
-    }
-    sc.add("handR", Mat.GILD, sph(v(spx, 1.268, spz), 0.008), 0.002, scW)
+    val swW = rigid(sc, "handR")
+    val guardY = 0.708
+    sc.add("handR", Mat.IRON, Blade(0.5, 0.024, 0.007, { t -> 0.019 * (1 - t * 0.45) * (if (t > 0.86) (1 - t) / 0.14 else 1.0) + 0.0008 }, { t -> 0.0062 * (1 - t * 0.5) })
+        .at(v(spx, guardY, spz), M3.rx(180.0)), 0.003, swW)
+    sc.carve(box(v(spx, guardY - 0.17, spz + 0.0062), 0.0035, 0.13, 0.0028, 0.0015), 0.0015)
+    sc.carve(box(v(spx, guardY - 0.17, spz - 0.0062), 0.0035, 0.13, 0.0028, 0.0015), 0.0015)
+    sc.add("handR", Mat.GILD, rc(v(spx - 0.075, guardY + 0.012, spz), v(spx + 0.075, guardY + 0.012, spz), 0.0085, 0.0085), 0.004, swW)
+    for (sx in listOf(-1.0, 1.0)) sc.add("handR", Mat.GILD, sph(v(spx + 0.078 * sx, guardY + 0.014, spz), 0.0105), 0.003, swW)
+    sc.add("handR", Mat.LEATHER, bands(cyl(v(spx, guardY + 0.02, spz), v(spx, 0.8, spz), 0.0115, 0.003), 0.009, 0.0015), 0.003, swW)
+    sc.add("handR", Mat.GILD, sph(v(spx, 0.812, spz), 0.0165), 0.004, swW)
+    sc.add("handR", Mat.EMBER, sph(v(spx, 0.812, spz + 0.014), 0.0065), 0.002, swW)
     // left hand open, palm up, fingers curled
     val pal = v(0.215, 0.73, 0.16)
     val pr = M3.rz(-15.0) * M3.ry(20.0)

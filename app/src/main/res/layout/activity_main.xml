@@ -27,19 +27,6 @@
             android:paddingEnd="20dp"
             android:paddingBottom="20dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:fontFamily="serif"
-                android:shadowColor="#E6000000"
-                android:shadowDy="2"
-                android:shadowRadius="14"
-                android:text="@string/app_name"
-                android:textColor="@color/gold_light"
-                android:textSize="44sp"
-                android:textStyle="bold" />
-
             <!-- keeps the statues in view on tall screens -->
             <Space
                 android:layout_width="match_parent"
@@ -72,9 +59,20 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
-                    <Button android:id="@+id/lvlEasy" style="@style/MenuToggle" android:text="Easy" />
-                    <Button android:id="@+id/lvlMedium" style="@style/MenuToggle" android:text="Medium" />
-                    <Button android:id="@+id/lvlHard" style="@style/MenuToggle" android:text="Hard" />
+                    <Button android:id="@+id/lvl0" style="@style/LevelToggle" android:text="Beginner" />
+                    <Button android:id="@+id/lvl1" style="@style/LevelToggle" android:text="Novice" />
+                    <Button android:id="@+id/lvl2" style="@style/LevelToggle" android:text="Casual" />
+                    <Button android:id="@+id/lvl3" style="@style/LevelToggle" android:text="Club" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <Button android:id="@+id/lvl4" style="@style/LevelToggle" android:text="Skilled" />
+                    <Button android:id="@+id/lvl5" style="@style/LevelToggle" android:text="Expert" />
+                    <Button android:id="@+id/lvl6" style="@style/LevelToggle" android:text="Master" />
+                    <Button android:id="@+id/lvl7" style="@style/LevelToggle" android:text="Champion" />
                 </LinearLayout>
 
                 <TextView style="@style/SectionLabel" android:text="Play as" />

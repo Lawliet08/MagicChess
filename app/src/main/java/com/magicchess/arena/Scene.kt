@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.random.Random
 
-enum class Sfx { MOVE, STOMP, SWING, SHATTER, BOLT, CHECK, VICTORY, SELECT, TRANSFORM, STEP, IMPACT, CRACK, CRUMBLE }
+enum class Sfx { MOVE, STOMP, SWING, SHATTER, CLANG, CHECK, VICTORY, SELECT, TRANSFORM, STEP, IMPACT, CRACK, CRUMBLE }
 
 interface SceneListener {
     fun onSound(s: Sfx) {}
@@ -109,10 +109,10 @@ class StatueModel(val type: Int, val data: ModelData) {
         Piece.PAWN -> 0.17f; Piece.KNIGHT -> 0.27f; Piece.ROOK -> 0.27f
         Piece.BISHOP -> 0.2f; Piece.QUEEN -> 0.22f; else -> 0.24f
     }
-    /** Height of the figure itself, leaving out a spear or staff raised above it. */
+    /** Height of the figure itself, leaving out a spear or staff raised above it (measured on the baked meshes). */
     val body = height * when (type) {
-        Piece.PAWN -> 0.73f; Piece.KNIGHT -> 0.84f; Piece.BISHOP -> 0.8f
-        Piece.QUEEN -> 0.93f; Piece.KING -> 0.95f; else -> 1f
+        Piece.PAWN -> 0.87f; Piece.KNIGHT -> 0.92f; Piece.BISHOP -> 0.9f
+        else -> 1f
     }
 }
 
@@ -123,13 +123,23 @@ class TeamLook(
     val speck: Float, val wrap: Float, val roughK: Float,
 )
 
+private const val KNIGHT_TURN = 1.1f
+
 class Statue(val model: StatueModel, val color: Int, var x: Float, var z: Float) {
     val type: Int get() = model.type
     val n = model.skel.n
-    val homeYaw = if (color == Piece.WHITE) PIF else 0f
+    private val baseYaw = if (color == Piece.WHITE) PIF else 0f
+    /**
+     * Heading at rest: facing the enemy. Knights stand side-on, turned toward the middle of the board, so the
+     * horse shows its profile to both players.
+     */
+    val homeYaw: Float
+        get() = if (type != Piece.KNIGHT) baseYaw
+            else baseYaw + (if ((x < 0f) == (color == Piece.WHITE)) -KNIGHT_TURN else KNIGHT_TURN)
     var yaw = homeYaw
     var y = 0f
-    var scale = 1f
+    /** The queen is carved a little larger so she stands clearly above the bishops. */
+    var scale = if (model.type == Piece.QUEEN) 1.07f else 1f
     /** Action layer (attacks, braces, cheers); gait, idle and looking are layered on top each frame. */
     val act = Pose(n)
     val pose = Pose(n)
@@ -195,6 +205,7 @@ class Scene(var listener: SceneListener) {
         private val HALL_EMBER = floatArrayOf(2.6f, 0.9f, 0.25f)
         private val FLOOR_COL = floatArrayOf(0.11f, 0.105f, 0.1f)
         private val SPARK_HOT = floatArrayOf(3f, 2.3f, 1.6f)
+        private val TRAIL = floatArrayOf(0.55f, 0.55f, 0.58f)
     }
 
     // ---- assets and GL
@@ -371,15 +382,15 @@ class Scene(var listener: SceneListener) {
         return bonePoint(s, bone, p[bone * 3], p[bone * 3 + 1], p[bone * 3 + 2])
     }
 
-    /** Where each statue's weapon tip or casting hand is, in world space. */
+    /** Where the business end of each statue's weapon is, in world space. */
     private fun weaponTip(s: Statue): FloatArray {
         val rg = s.model.rig
         return when (s.type) {
-            Piece.PAWN -> bonePoint(s, rg.handR, -0.155f, 1.395f, 0.131f)
+            Piece.PAWN -> bonePoint(s, rg.handR, -0.155f, 1.16f, 0.131f)
             Piece.KING -> bonePoint(s, rg.handR, 0f, 0.02f, 0.2f)
             Piece.KNIGHT -> bonePoint(s, rg.rForeR, -0.162f, 1.286f, 0.225f)
             Piece.BISHOP -> bonePoint(s, rg.handL, 0.205f, 1.38f, 0.19f)
-            Piece.QUEEN -> bonePoint(s, rg.handL, 0.215f, 0.77f, 0.18f)
+            Piece.QUEEN -> bonePoint(s, rg.handR, -0.135f, 0.215f, 0.19f)
             else -> bonePoint(s, rg.top, 0f, 0.95f, 0.22f)
         }
     }
@@ -612,12 +623,16 @@ class Scene(var listener: SceneListener) {
         var best = Float.MAX_VALUE
         var bestYaw = base; var bestDist = near; var bestX = (ax + v.x) * 0.5f; var bestZ = (az + v.z) * 0.5f
         val shot = FloatArray(3)
-        for (off in floatArrayOf(0.62f, -0.62f, 0.9f, -0.9f, 0.32f, -0.32f, 0.16f, -0.16f)) {
+        for (off in floatArrayOf(0.62f, -0.62f, 0.9f, -0.9f, 1.15f, -1.15f, 0.32f, -0.32f)) {
             val yaw = base + off
             frameFighters(fighters, yaw, pitch, shot)
             val d = max(near, shot[0]).coerceAtMost(9f)
+            // the fighters should stand apart on screen, not one behind the other
+            val lat = abs((ax - v.x) * cos(yaw) - (az - v.z) * sin(yaw))
+            val overlap = max(0f, a.model.radius + v.model.radius + 0.4f - lat)
             val score = occlusion(shot[1], shot[2], yaw, pitch, d, targets, a, v) + (d - near) * 0.22f +
-                abs(wrapAngle(yaw - camYawTarget)) * 0.12f + abs(off) * 0.08f
+                abs(wrapAngle(yaw - camYawTarget)) * 0.12f + abs(off) * 0.05f + overlap * 2.5f +
+                clutter(shot[1], shot[2], yaw, pitch, d, a, v)
             if (score < best) { best = score; bestYaw = yaw; bestDist = d; bestX = shot[1]; bestZ = shot[2] }
         }
         battleYaw = camYawTarget + wrapAngle(bestYaw - camYawTarget)
@@ -663,6 +678,22 @@ class Scene(var listener: SceneListener) {
         out[0] = need; out[1] = cx; out[2] = cz
     }
 
+    /** Bystanders standing between a camera (orbiting the focus at yaw, pitch, dist) and the fighters, in the middle of the shot. */
+    private fun clutter(fx: Float, fz: Float, yaw: Float, pitch: Float, dist: Float, a: Statue, v: Statue): Float {
+        val flat = dist * cos(pitch)
+        val ex = fx + flat * sin(yaw); val ez = fz + flat * cos(yaw)
+        val tanX = tan((if (viewW < viewH) 0.92f else 0.68f) / 2) * viewW / viewH
+        var n = 0f
+        for (s in statues) {
+            if (s == null || s === a || s === v) continue
+            val dx = s.x - ex; val dz = s.z - ez
+            val ahead = -(dx * sin(yaw) + dz * cos(yaw))
+            val side = dx * cos(yaw) - dz * sin(yaw)
+            if (ahead > 0.8f && ahead < flat - 0.5f && abs(side) < tanX * ahead * 0.8f + s.model.radius) n += 0.2f
+        }
+        return n
+    }
+
     /**
      * How much other statues would hide the targets (x, z, radius, body height) from a camera orbiting the
      * focus at (yaw, pitch, dist), sighting each target's legs and chest. The targets also hide each other.
@@ -691,10 +722,6 @@ class Scene(var listener: SceneListener) {
         return score / AIMS.size
     }
 
-    private fun stopDistance(t: Int) = when (t) {
-        Piece.PAWN -> 0.9f; Piece.KING -> 1.0f; Piece.KNIGHT -> 0.95f; Piece.ROOK -> 0.92f; else -> 0f
-    }
-
     private fun endCinematic() {
         battle = false
         lookFocusOn = false
@@ -707,14 +734,13 @@ class Scene(var listener: SceneListener) {
         hitStop(0.08f + 0.03f * power)
         shake(0.28f * power)
         aberrKick = 1f
-        val ve = look(v).ember
-        flashOf(ve, 0.25f, 0.3f)
+        flashOf(SPARK_HOT, 0.1f, 0.22f)
         sound(Sfx.IMPACT)
         sound(Sfx.CRACK)
-        sparks(hx, hy, hz, 26, SPARK_HOT, 3.2f, 0.45f)
-        sparks(hx, hy, hz, 18, ve, 2.2f, 0.7f)
-        glowAt(hx, hy, hz, 0.45f, ve, 1.2f, 0.25f)
-        dust(hx, hy - 0.1f, hz, 4, 0.6f, 0.1f, dustColor(look(v)))
+        sparks(hx, hy, hz, 28, SPARK_HOT, 3.2f, 0.45f)
+        sparks(hx, hy, hz, 6, look(v).ember, 2.2f, 0.6f)
+        glowAt(hx, hy, hz, 0.3f, SPARK_HOT, 0.6f, 0.1f)
+        dust(hx, hy - 0.1f, hz, 6, 0.7f, 0.1f, dustColor(look(v)))
         v.restPoint(hx, hy, hz, v.crackOrigin)
         v.crackOrigin[1] = v.crackOrigin[1].coerceIn(0.05f, v.model.height)
         v.acting = true
@@ -798,11 +824,11 @@ class Scene(var listener: SceneListener) {
                 rnd(1.2f, 2.4f), rnd(0.12f, 0.26f), dc[0] * k, dc[1] * k, dc[2] * k, 0.32f,
                 growRate = 0.28f, dragK = 2.2f, gravity = -0.04f, fade = 0.04f)
         }
-        sparks(v.x, h * 0.5f, v.z, 34, look.ember, 3.5f, 0.9f)
-        particles.spawn(Sprite.GROUND_GLOW, v.x, 0.012f, v.z, 0f, 0f, 0f, 0.7f, 0.9f,
-            look.ember[0] * 0.4f, look.ember[1] * 0.4f, look.ember[2] * 0.4f, 1f, growRate = 0.6f, fade = 0f)
+        sparks(v.x, h * 0.5f, v.z, 14, look.ember, 3f, 0.8f)
+        particles.spawn(Sprite.GROUND_GLOW, v.x, 0.012f, v.z, 0f, 0f, 0f, 0.6f, 0.8f,
+            look.ember[0] * 0.2f, look.ember[1] * 0.2f, look.ember[2] * 0.2f, 1f, growRate = 0.5f, fade = 0f)
         shake(if (collapse) 0.45f else 0.3f)
-        flashOf(look.ember, 0.18f, 0.25f)
+        flashOf(look.ember, 0.1f, 0.15f)
         sound(Sfx.SHATTER)
         pending.add(Seq(listOf(wait(0.35f), call { sound(Sfx.CRUMBLE) })))
         if (notify) listener.onImpact(attackerType, v.type)
@@ -830,23 +856,18 @@ class Scene(var listener: SceneListener) {
         for (k in 0 until 4) q[k] /= l
     }
 
-    /** The defender turns to meet the attacker and raises its guard. */
-    private fun brace(v: Statue, a: Statue): Anim = Par(listOf(
-        Seq(listOf(wait(0.12f), face(v, a.x, a.z))),
-        Seq(listOf(call { v.acting = true }, wait(0.15f), poseTo(v, Poses.brace(v.type), 0.35f))),
-    ))
-
-    /** Glowing streaks following the weapon tip while it swings. */
-    private fun trail(s: Statue, dur: Float, c: FloatArray): Anim {
+    /** Pale streaks behind a weapon while it swings. */
+    private fun trail(s: Statue, dur: Float): Anim {
         var last: FloatArray? = null
         return Tween(dur, onStart = { last = weaponTip(s) }, fn = {
             val p = weaponTip(s)
             val l = last
-            if (l != null) beam(l[0], l[1], l[2], p[0], p[1], p[2], 0.014f, c, 0.8f, 0.18f)
+            if (l != null) beam(l[0], l[1], l[2], p[0], p[1], p[2], 0.011f, TRAIL, 0.3f, 0.12f)
             last = p
         })
     }
 
+    /** Where a landing blow strikes [v]: on its surface facing [a], at [height]. */
     private fun meleeHitPoint(a: Statue, v: Statue, height: Float): FloatArray {
         var dx = a.x - v.x; var dz = a.z - v.z
         val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
@@ -854,96 +875,162 @@ class Scene(var listener: SceneListener) {
         return floatArrayOf(v.x + dx * v.model.radius * 0.8f, height, v.z + dz * v.model.radius * 0.8f)
     }
 
-    private fun attack(a: Statue, v: Statue, tx: Float, tz: Float): Anim {
+    /** Slides [s] along the line to [o] until they stand [want] apart, shuffling its feet. */
+    private fun closeIn(s: Statue, o: Statue, want: Float, dur: Float): Anim {
+        var sx = 0f; var sz = 0f; var ex = 0f; var ez = 0f
+        return Tween(dur, onStart = {
+            sx = s.x; sz = s.z
+            var dx = o.x - s.x; var dz = o.z - s.z
+            val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+            dx /= l; dz /= l
+            val move = l - want
+            ex = s.x + dx * move; ez = s.z + dz * move
+            if (abs(move) > 0.05f) s.gaitTarget = 0.6f
+        }, fn = { t ->
+            val e = smooth(t)
+            val nx = lerp(sx, ex, e); val nz = lerp(sz, ez, e)
+            val moved = sqrt((nx - s.x) * (nx - s.x) + (nz - s.z) * (nz - s.z))
+            s.x = nx; s.z = nz
+            s.phase += moved / strideOf(s.type) * 2f * PIF
+        }, onEnd = { s.gaitTarget = 0f })
+    }
+
+    /** Drives [s] [dist] straight away from [from]: staggering back from a blow, or stepping clear of one. */
+    private fun shove(s: Statue, from: Statue, dist: Float, dur: Float): Anim {
+        var dx = 0f; var dz = 0f; var sx = 0f; var sz = 0f
+        return Tween(dur, onStart = {
+            dx = s.x - from.x; dz = s.z - from.z
+            val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+            dx /= l; dz /= l
+            sx = s.x; sz = s.z
+        }, fn = { t ->
+            val e = easeOut(t)
+            s.x = sx + dx * dist * e; s.z = sz + dz * dist * e
+        })
+    }
+
+    /** Where two statues stand to trade [blow]: its reach, a little further from a bulky target. */
+    private fun range(blow: Blow, o: Statue) = blow.reach + (o.model.radius - 0.2f) * 0.8f
+
+    /** What of [s] meets the defender in [blow], in world space. */
+    private fun contactPoint(s: Statue, blow: Blow): FloatArray {
+        val rg = s.model.rig
+        return when (blow.contact) {
+            Contact.SHIELD -> bonePoint(s, rg.handL, 0.2f, 0.475f, 0.15f)
+            Contact.HOOVES -> {
+                val l = bonePoint(s, rg.flL, 0.075f, 0.03f, 0.21f); val r = bonePoint(s, rg.frL, -0.075f, 0.03f, 0.21f)
+                floatArrayOf((l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2)
+            }
+            else -> weaponTip(s)
+        }
+    }
+
+    /** A blow meets a guard: sparks and grit fly where they meet and both fighters are jolted. */
+    private fun clash(s: Statue, o: Statue, blow: Blow) {
+        val tip = contactPoint(s, blow)
+        // the contact point, held out at the defender's guard if the weapon has reached past it
+        var dx = tip[0] - o.x; var dz = tip[2] - o.z
+        val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+        val k = max(l, o.model.radius * 1.05f) / l
+        dx *= k; dz *= k
+        val cx = o.x + dx; val cy = tip[1].coerceIn(0.15f, o.body * 0.95f); val cz = o.z + dz
+        hitStop(0.05f)
+        shake(0.07f * blow.power)
+        aberrKick = max(aberrKick, 0.4f)
+        sound(if (blow.stomp) Sfx.STOMP else Sfx.CLANG)
+        sparks(cx, cy, cz, 18, SPARK_HOT, 2.4f, 0.35f)
+        glowAt(cx, cy, cz, 0.2f, SPARK_HOT, 0.5f, 0.07f)
+        dust(cx, cy - 0.05f, cz, 3, 0.35f, 0.06f, dustColor(look(o)))
+        if (blow.stomp) dust(o.x + (s.x - o.x) * 0.45f, 0.02f, o.z + (s.z - o.z) * 0.45f, 8, 0.8f, 0.15f)
+    }
+
+    private enum class Hit { BLOCKED, EVADED, LANDS }
+
+    /** One blow from [s] at [o]: [s] winds up while closing to the blow's range, swings, and [hit] decides the rest. */
+    private fun exchange(s: Statue, o: Statue, blow: Blow, hit: Hit): Anim {
         val steps = ArrayList<Anim>()
-        val ae = look(a).ember
-        steps.add(call { a.acting = true; startCinematic(a, v, stopDistance(a.type)) })
-        steps.add(Par(listOf(face(a, v.x, v.z), brace(v, a))))
-        when (a.type) {
-            Piece.PAWN -> {
-                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
-                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.4f))))
-                steps.add(call { sound(Sfx.SWING) })
-                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.13f, ::easeIn), trail(a, 0.13f, ae))))
-                steps.add(call { val p = meleeHitPoint(a, v, v.height * 0.55f); strike(a, v, p[0], p[1], p[2], 1f) })
-                steps.add(wait(0.35f))
-                steps.add(poseTo(a, null, 0.45f))
+        val swing = { dur: Float, ease: (Float) -> Float ->
+            if (blow.stomp || s.type == Piece.ROOK) poseTo(s, blow.strike, dur, ease)
+            else Par(listOf(poseTo(s, blow.strike, dur, ease), trail(s, dur)))
+        }
+        steps.add(Par(listOf(
+            poseTo(s, blow.windup, blow.windT, ::easeOut),
+            closeIn(s, o, range(blow, o), blow.windT),
+            turnTo(s) { yawTo(s, o.x, o.z) },
+            turnTo(o) { yawTo(o, s.x, s.z) },
+            poseTo(o, Poses.guard(o.type), blow.windT * 0.8f),
+        )))
+        steps.add(call { sound(Sfx.SWING) })
+        when (hit) {
+            Hit.BLOCKED -> {
+                // the swing stops short on the guard and rebounds
+                steps.add(Par(listOf(
+                    swing(blow.swingT) { t -> 0.82f * easeIn(t) },
+                    Seq(listOf(wait(blow.swingT * 0.3f), poseTo(o, Poses.block(o.type), blow.swingT * 0.7f, ::easeOut))),
+                )))
+                steps.add(call { clash(s, o, blow) })
+                steps.add(Par(listOf(
+                    poseTo(s, Poses.guard(s.type), 0.32f, ::easeOut),
+                    shove(o, s, 0.04f + 0.04f * blow.power, 0.25f),
+                    shove(s, o, 0.03f, 0.2f),
+                    Seq(listOf(wait(0.1f), poseTo(o, Poses.guard(o.type), 0.3f))),
+                )))
             }
-            Piece.KING -> {
-                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
-                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.55f))))
-                steps.add(call { sound(Sfx.SWING) })
-                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.15f, ::easeIn), trail(a, 0.15f, ae))))
-                steps.add(call {
-                    val p = meleeHitPoint(a, v, v.height * 0.6f)
-                    strike(a, v, p[0], p[1], p[2], 1.35f)
-                    ring(v.x, v.z, 1.2f, ae, 0.5f)
-                })
-                steps.add(wait(0.4f))
-                steps.add(poseTo(a, null, 0.55f))
+            Hit.EVADED -> {
+                steps.add(Par(listOf(
+                    swing(blow.swingT, ::easeIn),
+                    poseTo(o, Poses.evade(), blow.swingT * 1.4f, ::easeOut),
+                    shove(o, s, 0.14f, blow.swingT * 1.6f),
+                )))
+                steps.add(Par(listOf(poseTo(s, Poses.guard(s.type), 0.35f), poseTo(o, Poses.guard(o.type), 0.4f))))
             }
-            Piece.KNIGHT -> {
-                steps.add(leap(a, towards(a, v.x, v.z, stopDistance(a.type)), holdLanding = true))
-                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.38f, ::easeOut))))
-                steps.add(wait(0.12f))
-                steps.add(call { sound(Sfx.SWING) })
-                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.16f, ::easeIn), trail(a, 0.16f, ae))))
+            Hit.LANDS -> {
+                // the defender's guard comes up a moment too late
+                steps.add(Par(listOf(
+                    swing(blow.swingT, ::easeIn),
+                    Seq(listOf(wait(blow.swingT * 0.45f), poseTo(o, Poses.block(o.type), blow.swingT * 0.55f))),
+                )))
                 steps.add(call {
-                    val p = meleeHitPoint(a, v, v.height * 0.6f)
-                    strike(a, v, p[0], p[1], p[2], 1.25f)
-                    sound(Sfx.STOMP)
-                    dust(a.x + (v.x - a.x) * 0.4f, 0.02f, a.z + (v.z - a.z) * 0.4f, 10, 1f, 0.18f)
+                    val p = meleeHitPoint(s, o, o.body * blow.height)
+                    strike(s, o, p[0], p[1], p[2], blow.power)
+                    if (blow.stomp) {
+                        sound(Sfx.STOMP)
+                        dust(o.x + (s.x - o.x) * 0.4f, 0.02f, o.z + (s.z - o.z) * 0.4f, 10, 1f, 0.18f)
+                    }
                 })
-                steps.add(wait(0.35f))
-                steps.add(poseTo(a, null, 0.45f))
-            }
-            Piece.ROOK -> {
-                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
-                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.38f))))
-                steps.add(call { sound(Sfx.SWING) })
-                steps.add(poseTo(a, Poses.strike(a.type), 0.14f, ::easeIn))
-                steps.add(call {
-                    val p = meleeHitPoint(a, v, v.height * 0.62f)
-                    strike(a, v, p[0], p[1], p[2], 1.4f)
-                    ring(a.x + (v.x - a.x) * 0.5f, a.z + (v.z - a.z) * 0.5f, 1.4f, floatArrayOf(0.6f, 0.55f, 0.5f), 0.4f)
-                    dust(v.x, 0.02f, v.z, 12, 1.2f, 0.2f)
-                })
-                steps.add(wait(0.32f))
-                steps.add(poseTo(a, null, 0.32f, ::easeIn))
-                steps.add(call { sound(Sfx.STOMP); shake(0.15f); dust(a.x, 0.02f, a.z, 10, 0.8f, 0.16f); a.wobble = 1f })
-            }
-            Piece.BISHOP -> {
-                steps.add(Par(listOf(poseTo(a, Poses.windup(a.type), 0.55f), charge(a, 0.55f, ae))))
-                steps.add(poseTo(a, Poses.strike(a.type), 0.14f, ::easeIn))
-                steps.add(call {
-                    sound(Sfx.STOMP)
-                    shake(0.18f)
-                    val p = bonePoint(a, a.model.rig.handL, 0.205f, 0.01f, 0.145f)
-                    ring(p[0], p[2], 1.1f, ae, 0.9f)
-                    dust(p[0], 0.02f, p[2], 8, 0.9f, 0.14f)
-                    glowAt(p[0], 0.05f, p[2], 0.5f, ae, 1.5f, 0.3f)
-                })
-                steps.add(fireLine(a, v, ae))
-                steps.add(call {
-                    sound(Sfx.BOLT)
-                    for (k in 0 until 26) particles.spawn(Sprite.FIRE, v.x + rnd(-0.12f, 0.12f), rnd(0f, 0.3f), v.z + rnd(-0.12f, 0.12f),
-                        rnd(-0.2f, 0.2f), rnd(1.2f, 2.6f), rnd(-0.2f, 0.2f), rnd(0.4f, 0.8f), rnd(0.1f, 0.2f),
-                        ae[0] * 0.45f, ae[1] * 0.45f, ae[2] * 0.45f, 1f, growRate = 0.1f, dragK = 0.8f, fade = 0.05f)
-                    beam(v.x, 0f, v.z, v.x, 1.6f, v.z, 0.16f, ae, 1f, 0.35f)
-                    strike(a, v, v.x, v.height * 0.45f, v.z, 1.1f)
-                })
-                steps.add(wait(0.35f))
-                steps.add(poseTo(a, null, 0.5f))
-            }
-            else -> { // queen
-                steps.add(Par(listOf(poseTo(a, Poses.windup(a.type), 0.55f), charge(a, 0.55f, ae))))
-                steps.add(poseTo(a, Poses.strike(a.type), 0.12f, ::easeOut))
-                steps.add(bolt(a, v, ae))
-                steps.add(call { strike(a, v, v.x, v.height * 0.55f, v.z, 1.2f) })
-                steps.add(wait(0.35f))
-                steps.add(poseTo(a, null, 0.5f))
             }
         }
+        return Seq(steps)
+    }
+
+    /**
+     * A capture fought out in melee: the attacker closes in while the defender turns and takes guard, the
+     * first blow is blocked, a defender of equal or greater worth (and sometimes a lesser one) strikes back,
+     * and the attacker's killing blow breaks it. Then the attacker walks onto the square.
+     */
+    private fun duel(a: Statue, v: Statue, tx: Float, tz: Float): Anim {
+        val mine = Poses.blows(a.type)
+        val opener = mine.random()
+        val killers = mine.filter { it.kills }
+        val finisher = (if (killers.size > 1) killers.filter { it !== opener } else killers).random()
+        val counters = worth(v.type) >= worth(a.type) || Random.nextFloat() < 0.45f
+        val gap = range(opener, v)
+        val steps = ArrayList<Anim>()
+        steps.add(call { a.acting = true; v.acting = true; startCinematic(a, v, gap) })
+        steps.add(Par(listOf(
+            face(a, v.x, v.z),
+            Seq(listOf(wait(0.12f), face(v, a.x, a.z))),
+            Seq(listOf(wait(0.15f), poseTo(v, Poses.guard(v.type), 0.4f))),
+        )))
+        steps.add(if (a.type == Piece.KNIGHT) leap(a, towards(a, v.x, v.z, gap), holdLanding = true)
+            else travel(a, towards(a, v.x, v.z, gap)))
+        steps.add(Par(listOf(turnTo(a) { yawTo(a, v.x, v.z) }, turnTo(v) { yawTo(v, a.x, a.z) },
+            poseTo(a, Poses.guard(a.type), 0.25f))))
+        steps.add(exchange(a, v, opener, Hit.BLOCKED))
+        if (counters) steps.add(exchange(v, a, Poses.blows(v.type).random(), if (Random.nextFloat() < 0.35f) Hit.EVADED else Hit.BLOCKED))
+        steps.add(exchange(a, v, finisher, Hit.LANDS))
+        steps.add(wait(0.35f))
+        steps.add(poseTo(a, null, 0.45f))
         steps.add(call { endCinematic() })
         steps.add(face(a, tx, tz))
         steps.add(travel(a) { floatArrayOf(tx, tz) })
@@ -952,62 +1039,9 @@ class Scene(var listener: SceneListener) {
         return Seq(steps)
     }
 
-    /** Light gathering at the caster's hand or crook. */
-    private fun charge(s: Statue, dur: Float, c: FloatArray): Anim = Tween(dur, fn = { t ->
-        val p = weaponTip(s)
-        s.ember = 1f + 2.5f * t
-        repeat(3) {
-            val a = Random.nextFloat() * 6.283f; val b = rnd(-1f, 1f)
-            val rr = rnd(0.25f, 0.45f)
-            val ox = cos(a) * sqrt(1 - b * b) * rr; val oy = b * rr; val oz = sin(a) * sqrt(1 - b * b) * rr
-            val life = 0.22f
-            particles.spawn(Sprite.SPARK, p[0] + ox, p[1] + oy, p[2] + oz, -ox / life, -oy / life, -oz / life,
-                life, 0.007f, c[0], c[1], c[2], 1f, streak = 0.03f, fade = 0.3f)
-        }
-        glowAt(p[0], p[1], p[2], 0.08f + 0.22f * t, c, 0.6f + t, 0.05f)
-    }, onEnd = { s.ember = 1f })
-
-    /** The queen's bolt: a crackling arc from her palm to the victim. */
-    private fun bolt(a: Statue, v: Statue, c: FloatArray): Anim = Seq(listOf(
-        call { sound(Sfx.BOLT); flashOf(c, 0.2f, 0.25f) },
-        Tween(0.26f, fn = { t ->
-            val p = weaponTip(a)
-            val k = min(1f, t * 1.6f)
-            val ex = lerp(p[0], v.x, k); val ey = lerp(p[1], v.height * 0.55f, k); val ez = lerp(p[2], v.z, k)
-            lightning(p[0], p[1], p[2], ex, ey, ez, c)
-            glowAt(p[0], p[1], p[2], 0.25f, c, 1.4f, 0.05f)
-            glowAt(ex, ey, ez, 0.3f, c, 1.2f, 0.05f)
-        }),
-    ))
-
-    private fun lightning(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, c: FloatArray) {
-        val segs = 9
-        var px = x0; var py = y0; var pz = z0
-        for (i in 1..segs) {
-            val t = i / segs.toFloat()
-            val j = if (i == segs) 0f else 0.09f
-            val nx = lerp(x0, x1, t) + rnd(-j, j); val ny = lerp(y0, y1, t) + rnd(-j, j); val nz = lerp(z0, z1, t) + rnd(-j, j)
-            beam(px, py, pz, nx, ny, nz, 0.022f, c, 1.3f, 0.05f)
-            beam(px, py, pz, nx, ny, nz, 0.006f, SPARK_HOT, 1f, 0.05f)
-            px = nx; py = ny; pz = nz
-        }
-    }
-
-    /** The bishop's fire runs along the ground to the victim. */
-    private fun fireLine(a: Statue, v: Statue, c: FloatArray): Anim {
-        var sx = 0f; var sz = 0f
-        return Tween(0.4f, onStart = {
-            val p = bonePoint(a, a.model.rig.handL, 0.205f, 0.01f, 0.145f)
-            sx = p[0]; sz = p[2]
-        }, fn = { t ->
-            val x = lerp(sx, v.x, t); val z = lerp(sz, v.z, t)
-            repeat(3) {
-                particles.spawn(Sprite.FIRE, x + rnd(-0.06f, 0.06f), 0.02f, z + rnd(-0.06f, 0.06f), rnd(-0.1f, 0.1f), rnd(0.5f, 1.1f), rnd(-0.1f, 0.1f),
-                    rnd(0.3f, 0.55f), rnd(0.06f, 0.11f), c[0] * 0.4f, c[1] * 0.4f, c[2] * 0.4f, 1f, growRate = 0.05f, fade = 0.05f)
-            }
-            sparks(x, 0.05f, z, 1, c, 1.2f, 0.5f)
-            particles.spawn(Sprite.GROUND_GLOW, x, 0.012f, z, 0f, 0f, 0f, 0.5f, 0.35f, c[0] * 0.3f, c[1] * 0.3f, c[2] * 0.3f, 1f, fade = 0f)
-        })
+    /** Rough fighting worth: stronger defenders always strike back. */
+    private fun worth(t: Int) = when (t) {
+        Piece.PAWN -> 1; Piece.KNIGHT -> 3; Piece.BISHOP -> 3; Piece.ROOK -> 5; Piece.QUEEN -> 9; else -> 10
     }
 
     // ------------------------------------------------------------------ moves
@@ -1047,7 +1081,7 @@ class Scene(var listener: SceneListener) {
             }
             steps.add(Par(par))
         } else if (victim != null) {
-            steps.add(attack(a, victim, tx, tz))
+            steps.add(duel(a, victim, tx, tz))
         } else if (a.type == Piece.KNIGHT) {
             steps.add(face(a, tx, tz))
             steps.add(leap(a, { floatArrayOf(tx, tz) }))
@@ -1132,13 +1166,7 @@ class Scene(var listener: SceneListener) {
                 wait(rnd(0f, 0.35f)),
                 call { s.acting = true },
                 poseTo(s, Poses.cheer(s.type), 0.5f, ::easeOut),
-                Tween(1.4f, fn = { t ->
-                    s.ember = 1f + 1.5f * sin(t * PIF)
-                    if (Random.nextFloat() < 0.15f) {
-                        val p = weaponTip(s)
-                        sparks(p[0], p[1], p[2], 2, look(s).ember, 0.8f, 0.8f)
-                    }
-                }),
+                Tween(1.4f, fn = { t -> s.ember = 1f + 1.5f * sin(t * PIF) }),
                 poseTo(s, null, 0.7f),
                 call { s.acting = false; s.ember = 1f },
             )))

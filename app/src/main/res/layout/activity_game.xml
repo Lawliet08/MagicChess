@@ -16,68 +16,25 @@
         android:orientation="vertical"
         android:paddingStart="8dp"
         android:paddingEnd="8dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="6dp">
 
+        <!-- the opponent: name (lit while it is their move) and the pieces they have taken -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/hud_top"
-            android:orientation="vertical"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
             android:paddingTop="8dp"
-            android:paddingBottom="6dp">
-
+            android:paddingEnd="12dp"
+            android:paddingBottom="12dp">
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="serif"
-                android:gravity="center"
-                android:shadowColor="#E6000000"
-                android:shadowDy="1"
-                android:shadowRadius="10"
-                android:text="@string/app_name"
-                android:textColor="@color/gold_light"
-                android:textSize="24sp"
-                android:textStyle="bold" />
-
+                android:id="@+id/topName"
+                style="@style/HudName" />
             <TextView
-                android:id="@+id/status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="4dp"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:shadowColor="#FF000000"
-                android:shadowRadius="6"
-                android:textColor="@color/text"
-                android:textSize="16sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp">
-                <TextView
-                    android:id="@+id/topName"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif"
-                    android:shadowColor="#FF000000"
-                    android:shadowRadius="4"
-                    android:textColor="@color/text_dim"
-                    android:textSize="13sp" />
-                <TextView
-                    android:id="@+id/topTray"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="end"
-                    android:maxLines="1"
-                    android:shadowColor="#FF000000"
-                    android:shadowRadius="4"
-                    android:textSize="17sp" />
-            </LinearLayout>
+                android:id="@+id/topTray"
+                style="@style/HudTray" />
         </LinearLayout>
 
         <FrameLayout
@@ -85,20 +42,23 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
+            <!-- only check and checkmate are announced; the fights speak for themselves -->
             <TextView
                 android:id="@+id/banner"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_horizontal"
-                android:layout_marginTop="24dp"
+                android:layout_marginTop="6dp"
                 android:alpha="0"
+                android:background="@drawable/banner_bg"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
-                android:shadowColor="#FF000000"
-                android:shadowDy="1"
-                android:shadowRadius="10"
+                android:paddingStart="16dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
                 android:textColor="@color/gold_light"
-                android:textSize="24sp" />
+                android:textSize="15sp" />
         </FrameLayout>
 
         <LinearLayout
@@ -106,62 +66,50 @@
             android:layout_height="wrap_content"
             android:background="@drawable/hud_bottom"
             android:orientation="vertical"
-            android:paddingTop="10dp">
+            android:paddingTop="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp">
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
                 <TextView
                     android:id="@+id/bottomName"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif"
-                    android:shadowColor="#FF000000"
-                    android:shadowRadius="4"
-                    android:textColor="@color/text_dim"
-                    android:textSize="13sp" />
+                    style="@style/HudName" />
                 <TextView
                     android:id="@+id/bottomTray"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="end"
-                    android:maxLines="1"
-                    android:shadowColor="#FF000000"
-                    android:shadowRadius="4"
-                    android:textSize="17sp" />
+                    style="@style/HudTray" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/moveLog"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="6dp"
+                android:layout_marginTop="2dp"
+                android:layout_marginBottom="4dp"
+                android:alpha="0.75"
                 android:ellipsize="start"
                 android:fontFamily="sans-serif"
                 android:gravity="center"
-                android:maxLines="2"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:shadowColor="#FF000000"
                 android:shadowRadius="4"
                 android:textColor="@color/text_dim"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-                <Button android:id="@+id/btnUndo" style="@style/MenuToggle" android:text="Undo" />
-                <Button android:id="@+id/btnNew" style="@style/MenuToggle" android:text="New" />
-                <Button android:id="@+id/btnView" style="@style/MenuToggle" android:text="View" />
-                <Button android:id="@+id/btnSound" style="@style/MenuToggle" android:text="Sound" />
-                <Button android:id="@+id/btnMenu" style="@style/MenuToggle" android:text="Menu" />
+                <Button android:id="@+id/btnUndo" style="@style/HudButton" android:text="Undo" />
+                <Button android:id="@+id/btnNew" style="@style/HudButton" android:text="New" />
+                <Button android:id="@+id/btnView" style="@style/HudButton" android:text="View" />
+                <Button android:id="@+id/btnSound" style="@style/HudButton" android:text="Sound" />
+                <Button android:id="@+id/btnMenu" style="@style/HudButton" android:text="Menu" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

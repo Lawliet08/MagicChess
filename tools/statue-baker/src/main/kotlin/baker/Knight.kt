@@ -53,7 +53,7 @@ private class Kite(val h: Double, val w: Double, val t: Double, val curve: Doubl
     }
 }
 
-/** Armoured warhorse in a caparison with a great-helmed rider: kite shield and raised sword. */
+/** Armoured warhorse in a caparison with a plumed, great-helmed rider: kite shield and raised sword. */
 fun sculptKnight(): Sculpt {
     val sc = Sculpt("knight", KNIGHT_RIG)
     sc.seed = 23
@@ -193,6 +193,17 @@ fun sculptKnight(): Sculpt {
     sc.add("rHead", Mat.ARMOR, box(hcp.add(0.0, -0.005, 0.066), 0.006, 0.06, 0.004, 0.003), 0.003)
     sc.add("rHead", Mat.ARMOR, box(hcp.add(0.0, 0.012, 0.066), 0.045, 0.005, 0.004, 0.003), 0.003)
     sc.add("rHead", Mat.GILD, Revolve(v(0.0, 0.0, -0.035), prof(0.063, 1.036, 0.069, 1.036, 0.07, 1.046, 0.069, 1.056, 0.063, 1.056), ex = 0.92, ez = 1.0), 0.003)
+    // plume: a fan of feathers rising from a socket on the crown of the helm and sweeping back
+    val sock = v(0.0, 1.078, -0.04)
+    sc.add("rHead", Mat.GILD, rc(sock.add(0.0, -0.006, 0.0), sock.add(0.0, 0.022, -0.004), 0.013, 0.009), 0.004)
+    for (i in 0 until 7) {
+        val f = (i - 3) / 3.0
+        val dir = v(0.42 * f, 1.0, -0.38 - 0.16 * (1 - f * f)).norm()
+        val len = 0.23 - 0.04 * f * f
+        val side = (dir cross v(0.0, 0.0, 1.0)).let { if (it.len() < 1e-3) XA else it.norm() }
+        val feather = Blade(len, 0.032, 0.007, leaf(0.03, 0.35)) { t -> 0.0065 * (1 - t * 0.7) }
+        sc.add("rHead", Mat.CLOTH, strands(Place(feather, sock.add(0.0, 0.016, -0.004), M3.alongY(dir, side)), dir, 220.0, 0.0018, i.toDouble()), 0.008)
+    }
     // arms
     sides { s, sd ->
         val sh = sc.p("rArm$sd"); val el = sc.p("rFore$sd")

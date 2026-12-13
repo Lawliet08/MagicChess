@@ -9,6 +9,8 @@ import org.lwjgl.egl.EGL14.EGL_OPENGL_ES_API
 import org.lwjgl.egl.EGL15.EGL_OPENGL_ES3_BIT
 import org.lwjgl.opengles.GLES
 import org.lwjgl.opengles.GLES20
+import java.awt.Color
+import java.awt.Font
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -144,6 +146,7 @@ fun main(args: Array<String>) {
     val which = if (args.isEmpty()) setOf("overview") else args.toSet()
     if ("land" in which) { W = 1280; H = 720 }
     if ("menu" in which) { W = (System.getenv("MENU_W") ?: "540").toInt(); H = W * 1400 / 1080 }
+    System.getenv("SIZE")?.split("x")?.let { W = it[0].toInt(); H = it[1].toInt() }
     initEgl()
     scene = Scene(object : SceneListener {
         override fun onSound(s: Sfx) { println("  %.2f sfx %s".format(clock, s)) }
@@ -151,6 +154,18 @@ fun main(args: Array<String>) {
     })
     scene.assets = AssetSource { File("../../app/src/main/assets/models/$it").inputStream() }
     if ("android" in which) { androidOrder(); return }
+    if ("measure" in which) { measure(); return }
+    val sheets = args.filter { it.startsWith("poses") || it.startsWith("pair") }
+    if (sheets.isNotEmpty()) {
+        scene.initGl()
+        scene.resize(W, H)
+        for (a in sheets) {
+            val spec = a.substringAfter("=", "")
+            if (a.startsWith("poses")) poseSheet(if (spec.isEmpty()) TYPE_NAMES.keys.toList() else spec.split(",").map { typeOf(it) })
+            else spec.split(",").forEach { pr -> pairSheet(typeOf(pr.substringBefore("/")), typeOf(pr.substringAfter("/"))) }
+        }
+        return
+    }
     val t0 = System.nanoTime()
     scene.initGl()
     println("initGl %.1f s".format((System.nanoTime() - t0) / 1e9))
@@ -309,4 +324,131 @@ fun androidOrder() {
         println("android: capture done=$done")
     }
     shot("android_capture")
+}
+
+/** Prints each model's full height and the height of the figure without the weapon carried above it. */
+fun measure() {
+    val weapon = mapOf("pawn" to "handR", "bishop" to "handL", "knight" to "rForeR", "queen" to "handR", "king" to "handR")
+    for (n in listOf("pawn", "knight", "bishop", "rook", "queen", "king")) {
+        val d = File("../../app/src/main/assets/models/$n.mcm").inputStream().use { ModelData.load(it) }
+        val m = d.meshes[0]
+        val wb = weapon[n]?.let { w -> d.bones.indexOfFirst { it.name == w } } ?: -1
+        var top = 0f; var topW = 0f
+        for (i in 0 until m.vcount) {
+            val y = m.y(i)
+            val b0 = m.vertices.get(i * MeshData.STRIDE + 16).toInt() and 0xFF
+            if (b0 == wb) topW = maxOf(topW, y) else top = maxOf(top, y)
+        }
+        println("%-7s height %.3f  figure %.3f (%.2f)  weapon top %.3f".format(n, m.hi[1], top, top / m.hi[1], topW))
+    }
+}
+
+// ---------------------------------------------------------------------- pose sheets
+
+val TYPE_NAMES = linkedMapOf(Piece.PAWN to "pawn", Piece.KNIGHT to "knight", Piece.BISHOP to "bishop",
+    Piece.ROOK to "rook", Piece.QUEEN to "queen", Piece.KING to "king")
+
+fun typeOf(n: String) = TYPE_NAMES.entries.first { it.value == n }.key
+
+fun field(name: String): java.lang.reflect.Field = Scene::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+/** Points the battle camera at (fx, fy, fz) from bearing [yaw] and [pitch], [dist] away, with no easing. */
+fun aim(fx: Float, fy: Float, fz: Float, yaw: Float, pitch: Float, dist: Float) {
+    for ((k, v) in listOf("battleX" to fx, "battleY" to fy, "battleZ" to fz, "focusX" to fx, "focusY" to fy, "focusZ" to fz,
+            "battleYaw" to yaw, "camYaw" to yaw, "camYawTarget" to yaw, "battlePitch" to pitch, "camPitch" to pitch,
+            "battleDist" to dist, "battleMix" to 1f)) field(k).setFloat(scene, v)
+    field("battle").setBoolean(scene, true)
+}
+
+@Suppress("UNCHECKED_CAST")
+fun statueAt(s: Int) = (field("statues").get(scene) as Array<Statue?>)[s]!!
+
+fun tipOf(s: Statue): FloatArray =
+    Scene::class.java.getDeclaredMethod("weaponTip", Statue::class.java).apply { isAccessible = true }.invoke(scene, s) as FloatArray
+
+fun contactOf(s: Statue, b: Blow): FloatArray =
+    Scene::class.java.getDeclaredMethod("contactPoint", Statue::class.java, Blow::class.java).apply { isAccessible = true }.invoke(scene, s, b) as FloatArray
+
+fun rangeOf(b: Blow, o: Statue): Float =
+    Scene::class.java.getDeclaredMethod("range", Blow::class.java, Statue::class.java).apply { isAccessible = true }.invoke(scene, b, o) as Float
+
+fun grab(): BufferedImage {
+    val buf = BufferUtils.createByteBuffer(W * H * 4)
+    GLES20.glReadPixels(0, 0, W, H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+    val img = BufferedImage(W, H, BufferedImage.TYPE_INT_RGB)
+    for (y in 0 until H) for (x in 0 until W) {
+        val i = ((H - 1 - y) * W + x) * 4
+        img.setRGB(x, y, ((buf[i].toInt() and 255) shl 16) or ((buf[i + 1].toInt() and 255) shl 8) or (buf[i + 2].toInt() and 255))
+    }
+    return img
+}
+
+fun label(g: java.awt.Graphics2D, text: String, x: Int, y: Int) {
+    g.font = Font("SansSerif", Font.BOLD, 20)
+    g.color = Color.BLACK; g.drawString(text, x + 9, y + 25)
+    g.color = Color.WHITE; g.drawString(text, x + 8, y + 24)
+}
+
+/** Every pose of each type, seen from the front-right and from the side. */
+fun poseSheet(types: List<Int>) {
+    for (t in types) {
+        val name = TYPE_NAMES.getValue(t)
+        val cat = Poses.catalog(t)
+        val b = IntArray(64); b[sq("d4")] = t
+        scene.setBoard(b)
+        val s = statueAt(sq("d4"))
+        val views = floatArrayOf(-0.8f, 1.5708f)
+        val sheet = BufferedImage(W * cat.size, H * views.size, BufferedImage.TYPE_INT_RGB)
+        val g = sheet.createGraphics()
+        for ((i, pr) in cat.withIndex()) {
+            s.yaw = 0f
+            s.act.set(pr.second.pose(s.model.skel))
+            for ((j, vy) in views.withIndex()) {
+                aim(s.x, s.height * 0.5f, s.z, vy, 0.15f, s.height * 2.3f)
+                scene.frame(0f)
+                g.drawImage(grab(), i * W, j * H, null)
+            }
+            label(g, pr.first, i * W, 0)
+            val tip = tipOf(s)
+            println("%-7s %-12s tip ahead %5.2f  up %5.2f  left %5.2f".format(name, pr.first, tip[2] - s.z, tip[1], tip[0] - s.x))
+        }
+        g.dispose()
+        ImageIO.write(sheet, "png", File("out/poses_$name.png"))
+        println("saved poses_$name")
+    }
+}
+
+/** The moment of contact for each of [att]'s blows against [def]: blocked, and landing. */
+fun pairSheet(att: Int, def: Int) {
+    val an = TYPE_NAMES.getValue(att); val dn = TYPE_NAMES.getValue(def)
+    val blows = Poses.blows(att)
+    val b = IntArray(64); b[sq("d4")] = att; b[sq("d5")] = -def
+    scene.setBoard(b)
+    val a = statueAt(sq("d4")); val v = statueAt(sq("d5"))
+    val views = floatArrayOf(1.5708f, 0.75f)
+    val sheet = BufferedImage(W * blows.size * 2, H * views.size, BufferedImage.TYPE_INT_RGB)
+    val g = sheet.createGraphics()
+    for ((i, blow) in blows.withIndex()) {
+        val gap = rangeOf(blow, v)
+        for ((k, blocked) in listOf(true, false).withIndex()) {
+            a.x = 0f; a.z = gap / 2; a.yaw = Math.PI.toFloat()
+            v.x = 0f; v.z = -gap / 2; v.yaw = 0f
+            a.act.set(blow.strike.pose(a.model.skel))
+            v.act.set((if (blocked) Poses.block(def) else Poses.guard(def)).pose(v.model.skel))
+            val col = i * 2 + k
+            for ((j, vy) in views.withIndex()) {
+                aim(0f, 0.6f, 0f, vy, 0.18f, 3.1f)
+                scene.frame(0f)
+                g.drawImage(grab(), col * W, j * H, null)
+            }
+            label(g, "${blow.name} ${if (blocked) "blocked" else "lands"}", col * W, 0)
+            val tip = contactOf(a, blow)
+            val dx = tip[0] - v.x; val dz = tip[2] - v.z
+            println("%s/%s %-7s gap %.2f  tip from defender %.2f (ahead of it %.2f)  height %.2f of %.2f".format(
+                an, dn, blow.name, gap, kotlin.math.sqrt(dx * dx + dz * dz), dz, tip[1], v.body))
+        }
+    }
+    g.dispose()
+    ImageIO.write(sheet, "png", File("out/pair_${an}_$dn.png"))
+    println("saved pair_${an}_$dn")
 }

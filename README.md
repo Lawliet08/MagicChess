@@ -1,10 +1,11 @@
 # Magic Chess
 
 A 3D chess game for Android. The pieces are **sculpted stone statues** standing in a moonlit, ruined hall,
-and every capture is a fight. The attacker marches over and strikes, cracks of light race through the
-victim, and it **bursts into rubble** that tumbles across the board.
+and every capture is a fight. The attacker marches over and the two statues trade blows: weapons ring
+off shields, a defender may dodge or hit back, and the loser takes the final blow and **bursts into
+rubble** that tumbles across the board.
 
-![Battle frames: the white army, a knight cutting down a pawn, the queen's lightning, a rook's body slam, a spear thrust, and the checkmated king crumbling](docs/screenshots.png)
+![Battle frames: the white army, two pawns clashing shields, a knight's hooves striking a shield, the queen's sword parried, the king's cleave, and the checkmated king crumbling](docs/screenshots.png)
 
 ## Download
 
@@ -14,15 +15,18 @@ with a debug key: it's for sideloading, not the Play Store.
 
 ## The armies
 
-| Piece  | Statue                                                             | How it fights                                                   |
-|--------|--------------------------------------------------------------------|-----------------------------------------------------------------|
-| Pawn   | Footman in a nasal helm and mail, with spear and round shield      | Winds up and drives the spear through                           |
-| Knight | Great-helmed rider on an armoured warhorse, kite shield and sword  | Leaps over the board, rears up and crashes down on its victim   |
-| Bishop | Hooded priest with a crozier and a heavy tome                      | Strikes the floor with the staff; fire races out and erupts     |
-| Rook   | Living siege tower of ashlar blocks, embers glowing in its slits   | Rocks back and slams its whole mass down, shaking the floor     |
-| Queen  | Queen with a spiked crown, standing collar and crystal sceptre     | Hurls forked lightning from range                               |
-| King   | Bearded warrior king in a fur-collared cloak, with a greatsword    | Overhead cleave that sends out a shockwave                      |
+| Piece  | Statue                                                              | How it fights                                                 |
+|--------|---------------------------------------------------------------------|---------------------------------------------------------------|
+| Pawn   | Footman in a wide-brimmed kettle hat and mail, with spear and round shield | Spear thrusts and shield bashes                         |
+| Knight | Rider in a plumed great helm on an armoured warhorse, with kite shield and sword | Rears up to strike with the hooves, then cuts down from the saddle |
+| Bishop | Priest in a tall mitre, with a crozier and a heavy tome             | Jabs with the crozier, smashes it down two-handed, blocks with the tome |
+| Rook   | Living siege tower of ashlar blocks, embers glowing in its slits     | Rocks back and slams its whole mass down, shaking the floor   |
+| Queen  | Queen with a tall coronet and standing collar, armed with a sword   | Quick slashes and lunges                                      |
+| King   | Bearded warrior king with an arched crown and cross, fur-collared cloak and greatsword | Overhead cleave and a wide sweep               |
 
+Each piece has its own height and outline, so they can be told apart at a glance from any angle: the
+king is tallest, then the queen, the bishops' mitres and the knights' plumes, with the rooks' squat
+towers and the pawns' broad hats lowest.
 White is pale, weathered marble with gold leaf and cold blue light in its cracks. Black is dark basalt
 with bronze trim and ember-orange fire inside. At checkmate the losing king sinks to his knees and
 crumbles while the winning army raises its weapons.
@@ -40,9 +44,11 @@ crumbles while the winning army raises its weapons.
   through the hall and flickering braziers. The image is HDR with MSAA, bloom, filmic tone mapping,
   film grain, vignette and a touch of chromatic aberration.
 - **Animation**: skeletal key poses for every piece, walk cycles with footfalls, a trotting horse and a
-  hopping tower. Statues breathe while idle and turn to watch a fight. Blows land with hit-stop, camera
-  shake and a flash. Cracks spread through the victim before it bursts into tumbling rubble, pebbles
-  and dust.
+  hopping tower. Statues breathe while idle and turn to watch a fight. Every capture is a short duel:
+  both fighters close in, wind up and swing; blocked blows throw sparks and push the fighters apart,
+  defenders sometimes dodge or counter-attack, and stronger pieces fight back more often. The killing
+  blow lands with hit-stop and camera shake, and cracks spread through the victim before it bursts
+  into tumbling rubble, pebbles and dust.
 - **Battle camera**: frames every duel over the fighter's shoulder. It picks the angle that keeps both
   statues on screen and not hidden behind the others, and brings the camera in close for promotions and
   checkmate.
@@ -53,11 +59,15 @@ crumbles while the winning army raises its weapons.
 - Full chess rules: castling (king and rook march together), en passant, promotion (the pawn cracks
   apart and a new statue rises from the dust), check, checkmate, stalemate, the fifty-move rule,
   threefold repetition and insufficient material.
-- Play the computer at three levels (Easy, Medium, Hard), or two players on one phone, where the
-  camera swings to the side to move.
-- Undo, captured-piece trays with material balance, and a move log.
-- Sounds synthesized in code: grinding stone, footsteps, sword swings, impacts, cracking, crumbling
-  rubble and lightning.
+- Play the computer at eight levels: Beginner, Novice, Casual, Club, Skilled, Expert, Master and
+  Champion. The lowest levels miss recaptures and leave pieces hanging, as a new player does. The top
+  levels search deep with a transposition table, null-move pruning and late-move reductions, and
+  steer clear of repetitions when they're winning.
+- Two players on one phone, where the camera swings to the side to move.
+- A quiet HUD: each player's name lights up on their move, and only check and checkmate are announced.
+  Undo, captured-piece trays with material balance, and a one-line move log.
+- Sounds synthesized in code: grinding stone, footsteps, sword swings, clashing steel, impacts,
+  cracking and crumbling rubble.
 
 ## Building
 
@@ -93,7 +103,9 @@ EGL_PLATFORM=surfaceless ./gradlew -p tools/scene-preview run --args="overview k
 ```
 
 The scenarios are `overview`, `pawn`, `knight`, `bishop`, `rook`, `queen`, `king`, `castle`, `promo`,
-`walk` and `defeat`. Add `land` to render in landscape. `android` replays the order the app starts a
+`walk` and `defeat`. Add `land` to render in landscape, or set `SIZE=WIDTHxHEIGHT`. `poses` renders a
+sheet of every key pose (`poses=queen,king` for some pieces), `pair=knight/rook,...` shows the attacker's
+strikes against the defender's guard, and `measure` prints each statue's height. `android` replays the order the app starts a
 game in (the board is set up before the 3D view exists, then the view is created and rebuilt), and
 `menu` renders the still used as the menu backdrop (`app/src/main/res/drawable-nodpi/menu_backdrop.webp`).
 
@@ -101,12 +113,12 @@ game in (the board is set up before the 3D view exists, then the view is created
 
 ```
 app/src/main/java/com/magicchess/
-  engine/              chess rules, game history, alpha-beta AI
+  engine/              chess rules, game history, alpha-beta AI with eight levels
   arena/Scene.kt       battle choreography, camera, effects and draw order
   arena/Renderer.kt    render targets, shadow, bloom and composite passes
   arena/Shaders.kt     GLSL: stone, floor, sprites and post-processing
   arena/Rig.kt         skeletons, pose blending and skinning
-  arena/Poses.kt       hand-authored key poses for every piece
+  arena/Poses.kt       hand-authored key poses and the blows each piece fights with
   arena/Assets.kt      loader for the baked .mcm models
   arena/World.kt       the hall: board tiles, frame, braziers, columns and rocks
   arena/Fx.kt          particles, rubble and debris physics

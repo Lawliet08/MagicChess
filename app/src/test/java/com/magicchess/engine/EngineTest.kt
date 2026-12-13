@@ -62,4 +62,24 @@ class EngineTest {
         assertEquals("d8h4", m!!.uci())
         assertTrue(ChessAI.forLevel(0).bestMove(g.pos) != null)
     }
+
+    @Test
+    fun everyLevelPlaysALegalMove() {
+        val p = Position.initial()
+        val legal = p.legalMoves().map { it.uci() }.toSet()
+        // the two strongest levels think for seconds, so their search settings are covered below
+        for (level in 0..5) assertTrue(ChessAI.forLevel(level).bestMove(p)!!.uci() in legal)
+    }
+
+    @Test
+    fun deepSearchFindsMateInTwo() {
+        // White Kc8, Ra1, Pb6; Black Ka8, Bb8, Pa7, Pb7. 1. Ra6! bxa6 2. b7#, and any bishop move allows Rxa7#.
+        val b = IntArray(64)
+        b[58] = Piece.KING; b[0] = Piece.ROOK; b[41] = Piece.PAWN
+        b[56] = -Piece.KING; b[57] = -Piece.BISHOP; b[48] = -Piece.PAWN; b[49] = -Piece.PAWN
+        val p = Position(b, Piece.WHITE, 0, -1, 0, 1)
+        assertEquals("a1a6", ChessAI.forLevel(5).bestMove(p)!!.uci())
+        // the Master settings: null-move pruning, reductions and the hash table all in play
+        assertEquals("a1a6", ChessAI(maxDepth = 8, timeMs = 3000, noise = 0).bestMove(p)!!.uci())
+    }
 }
