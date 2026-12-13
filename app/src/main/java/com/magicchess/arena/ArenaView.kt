@@ -60,8 +60,9 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     }
 
     init {
+        scene.assets = AssetSource { ctx.assets.open("models/$it") }
         setEGLContextClientVersion(3)
-        setEGLConfigChooser(MsaaConfigChooser())
+        setEGLConfigChooser(Es3ConfigChooser())
         preserveEGLContextOnPause = true
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
@@ -126,16 +127,19 @@ class ArenaView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         return true
     }
 
-    /** Prefers 4x MSAA with an ES3 config, falling back to a plain one. */
-    private class MsaaConfigChooser : EGLConfigChooser {
+    /**
+     * The scene renders into its own multisampled HDR buffers, so the window only needs plain RGB:
+     * no depth, no multisampling.
+     */
+    private class Es3ConfigChooser : EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
             val es3 = 0x40 // EGL_OPENGL_ES3_BIT_KHR
             val attempts = listOf(
-                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 16,
-                    EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_NONE),
-                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 16,
+                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 0,
+                    EGL10.EGL_SAMPLE_BUFFERS, 0, EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
+                intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
                     EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
-                intArrayOf(EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
+                intArrayOf(EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE),
             )
             for (attr in attempts) {
                 val num = IntArray(1)

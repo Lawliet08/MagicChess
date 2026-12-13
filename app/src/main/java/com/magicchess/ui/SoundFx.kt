@@ -27,6 +27,10 @@ class SoundFx {
             tracks[Sfx.VICTORY] = build(chime(floatArrayOf(523f, 659f, 784f, 1047f, 1319f), 1.6f, 0.6f))
             tracks[Sfx.SELECT] = build(chime(floatArrayOf(1568f), 0.12f, 0.15f))
             tracks[Sfx.TRANSFORM] = build(chime(floatArrayOf(784f, 1175f, 1568f, 2093f), 1.0f, 0.4f))
+            tracks[Sfx.STEP] = build(step())
+            tracks[Sfx.IMPACT] = build(impact())
+            tracks[Sfx.CRACK] = build(crackle())
+            tracks[Sfx.CRUMBLE] = build(crumble())
         } catch (_: Throwable) {
             // Audio unavailable: stay silent.
         }
@@ -138,6 +142,73 @@ class SoundFx {
             b[i] = (sin(phase).toFloat() * 0.6f + noise() * 0.3f) * exp(-t * 3f) * (t / 0.03f).coerceAtMost(1f)
         }
         return toPcm(b, 0.5f)
+    }
+
+    /** A stone foot set down on stone: a dull knock with a little grit. */
+    private fun step(): ShortArray {
+        val n = (rate * 0.18).toInt()
+        val b = FloatArray(n)
+        var lp = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            lp += (noise() - lp) * 0.25f
+            b[i] = sin(2 * PI * (95 - 120 * t) * t).toFloat() * exp(-t * 32f) + lp * 0.5f * exp(-t * 45f)
+        }
+        return toPcm(b, 0.28f)
+    }
+
+    /** The blow landing: a hard transient over a deep thump. */
+    private fun impact(): ShortArray {
+        val n = (rate * 0.5).toInt()
+        val b = FloatArray(n)
+        var hp = 0f
+        var prev = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            val x = noise()
+            hp = 0.85f * (hp + x - prev)
+            prev = x
+            val thump = sin(2 * PI * (62 - 50 * t) * t).toFloat() * exp(-t * 9f)
+            b[i] = hp * 1.4f * exp(-t * 60f) + thump * 1.1f + noise() * 0.25f * exp(-t * 14f)
+        }
+        return toPcm(b, 0.9f)
+    }
+
+    /** Stone splitting: a spray of tiny sharp clicks. */
+    private fun crackle(): ShortArray {
+        val n = (rate * 0.42).toInt()
+        val b = FloatArray(n)
+        var click = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            val density = 0.02f * (0.4f + t / 0.42f)
+            if (Random.nextFloat() < density) click = (Random.nextFloat() * 0.8f + 0.2f) * (if (Random.nextBoolean()) 1f else -1f)
+            click *= 0.82f
+            b[i] = click * (0.6f + noise() * 0.4f) + noise() * 0.05f
+        }
+        return toPcm(b, 0.55f)
+    }
+
+    /** Gravel and broken chunks settling. */
+    private fun crumble(): ShortArray {
+        val n = (rate * 1.3).toInt()
+        val b = FloatArray(n)
+        var click = 0f
+        var lp = 0f
+        var body = 0f
+        for (i in 0 until n) {
+            val t = i.toFloat() / rate
+            val density = 0.012f * exp(-t * 2.4f)
+            if (Random.nextFloat() < density) {
+                click = (Random.nextFloat() * 0.9f + 0.1f) * (if (Random.nextBoolean()) 1f else -1f)
+                if (Random.nextFloat() < 0.15f) body = 1f
+            }
+            click *= 0.9f
+            body *= 0.9985f
+            lp += (noise() - lp) * 0.06f
+            b[i] = click + lp * 1.2f * exp(-t * 3f) + sin(2 * PI * 85 * t).toFloat() * body * 0.25f * exp(-t * 2f)
+        }
+        return toPcm(b, 0.6f)
     }
 
     private fun chime(freqs: FloatArray, dur: Float, gain: Float = 0.5f): ShortArray {

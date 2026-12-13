@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -17,25 +18,12 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.random.Random
 
-enum class Sfx { MOVE, STOMP, SWING, SHATTER, BOLT, CHECK, VICTORY, SELECT, TRANSFORM }
+enum class Sfx { MOVE, STOMP, SWING, SHATTER, BOLT, CHECK, VICTORY, SELECT, TRANSFORM, STEP, IMPACT, CRACK, CRUMBLE }
 
 interface SceneListener {
     fun onSound(s: Sfx) {}
-    /** A statue has just been destroyed. */
+    /** A statue was destroyed in combat. */
     fun onImpact(attackerType: Int, victimType: Int) {}
-}
-
-/** A living chess statue. Model space faces +Z; yaw rotates it on the board. */
-class Statue(var type: Int, val color: Int, var x: Float, var z: Float) {
-    val homeYaw = if (color == Piece.WHITE) PI.toFloat() else 0f
-    var y = 0f
-    var yaw = homeYaw
-    var lean = 0f
-    var arm = 0f
-    var scale = 1f
-    var glow = 0f
-    var lift = 0f
-    val seed = Random.nextFloat() * 40f
 }
 
 // ---------------------------------------------------------------------- animation primitives
@@ -91,68 +79,139 @@ fun wait(s: Float) = Tween(s)
 
 private fun smooth(t: Float) = t * t * (3 - 2 * t)
 private fun easeIn(t: Float) = t * t * t
-private fun easeOut(t: Float) = 1 - (1 - t) * (1 - t)
+private fun easeOut(t: Float) = 1 - (1 - t) * (1 - t) * (1 - t)
 private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+private fun wrapAngle(a: Float) = atan2(sin(a), cos(a))
+private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
+private const val PIF = PI.toFloat()
+
+/** Position along a trapezoidal velocity profile (accelerate, cruise, brake) for t in 0..1. */
+private fun travelCurve(t: Float, r: Float): Float {
+    val vmax = 1f / (1f - r)
+    return when {
+        t < r -> 0.5f * vmax * t * t / r
+        t > 1 - r -> 1f - 0.5f * vmax * (1 - t) * (1 - t) / r
+        else -> 0.5f * vmax * r + vmax * (t - r)
+    }
+}
+
+// ---------------------------------------------------------------------- statues
+
+/** A baked statue type: skeleton, fracture pieces and GPU buffers. */
+class StatueModel(val type: Int, val data: ModelData) {
+    val skel = Skeleton(data.bones)
+    val rig = RigMap(skel)
+    var gpu: GpuModel? = null
+    val height = data.meshes[0].hi[1]
+    val seedCount = min(data.seeds.size / 3, Shaders.MAX_SEEDS)
+    val seeds = data.seeds.copyOf(Shaders.MAX_SEEDS * 3)
+    val radius = when (type) {
+        Piece.PAWN -> 0.17f; Piece.KNIGHT -> 0.27f; Piece.ROOK -> 0.27f
+        Piece.BISHOP -> 0.2f; Piece.QUEEN -> 0.22f; else -> 0.24f
+    }
+}
+
+/** Stone finish of one army. */
+class TeamLook(
+    val albedo: FloatArray, val vein: FloatArray, val grime: FloatArray, val dust: FloatArray,
+    val fresh: FloatArray, val gild: FloatArray, val ember: FloatArray,
+    val speck: Float, val wrap: Float, val roughK: Float,
+)
+
+class Statue(val model: StatueModel, val color: Int, var x: Float, var z: Float) {
+    val type: Int get() = model.type
+    val n = model.skel.n
+    val homeYaw = if (color == Piece.WHITE) PIF else 0f
+    var yaw = homeYaw
+    var y = 0f
+    var scale = 1f
+    /** Action layer (attacks, braces, cheers); gait, idle and looking are layered on top each frame. */
+    val act = Pose(n)
+    val pose = Pose(n)
+    val bones = FloatArray(n * 16)
+    val world = FloatArray(16)
+    var gait = 0f
+    var gaitTarget = 0f
+    var phase = 0f
+    var lastStep = 0
+    var ready = 0f
+    var lookYaw = 0f
+    var acting = false
+    var crack = 0f
+    val crackOrigin = FloatArray(3)
+    var ember = 1f
+    var glow = 0f
+    var dissolve = 0f
+    var tremble = 0f
+    var wobble = 0f
+    val seed = Random.nextFloat() * 50f
+    val wear = rnd(0.8f, 1.1f)
+    val noiseOfs = floatArrayOf(rnd(0f, 20f), rnd(0f, 20f), rnd(0f, 20f))
+    val height: Float get() = model.height * scale
+
+    /** Rest-space coordinates of a world point, ignoring the pose. */
+    fun restPoint(wx: Float, wy: Float, wz: Float, out: FloatArray) {
+        val dx = wx - x; val dz = wz - z
+        val c = cos(yaw); val s = sin(yaw)
+        out[0] = (c * dx - s * dz) / scale
+        out[1] = (wy - y) / scale
+        out[2] = (s * dx + c * dz) / scale
+    }
+}
 
 // ---------------------------------------------------------------------- scene
 
 class Scene(var listener: SceneListener) {
 
-    private class Particle(
-        var x: Float, var y: Float, var z: Float,
-        var vx: Float, var vy: Float, var vz: Float,
-        var life: Float, val maxLife: Float,
-        val r: Float, val g: Float, val b: Float, val a: Float,
-        var size: Float, val grow: Float, val gravity: Float, val drag: Float, val additive: Boolean,
-    )
-
-    private class Debris(
-        var x: Float, var y: Float, var z: Float,
-        var vx: Float, var vy: Float, var vz: Float,
-        var rx: Float, var ry: Float, val wx: Float, val wy: Float,
-        val size: Float, val color: Int, val shard: Boolean, var life: Float, var resting: Boolean = false,
-    )
-
-    private class Candle(val x: Float, val y: Float, val z: Float, val phase: Float)
+    /** Where baked models are read from; must be set before [initGl]. */
+    var assets: AssetSource? = null
 
     companion object {
         private const val DEFAULT_PITCH = 0.8f
-        private const val STATUE_SCALE = 1.18f
-        private val FOG = floatArrayOf(0.035f, 0.028f, 0.06f)
-        private val WHITE_STONE = floatArrayOf(0.97f, 0.93f, 0.85f)
-        private val WHITE_VEIN = floatArrayOf(0.55f, 0.5f, 0.46f)
-        private val WHITE_TRIM = floatArrayOf(1.0f, 0.76f, 0.3f)
-        private val BLACK_STONE = floatArrayOf(0.2f, 0.18f, 0.26f)
-        private val BLACK_VEIN = floatArrayOf(0.5f, 0.42f, 0.62f)
-        private val BLACK_TRIM = floatArrayOf(0.8f, 0.82f, 0.92f)
-        private val GOLD_GLOW = floatArrayOf(1f, 0.78f, 0.35f)
-        private val RED_GLOW = floatArrayOf(1f, 0.15f, 0.1f)
+        private val FILES = mapOf(
+            Piece.PAWN to "pawn.mcm", Piece.KNIGHT to "knight.mcm", Piece.BISHOP to "bishop.mcm",
+            Piece.ROOK to "rook.mcm", Piece.QUEEN to "queen.mcm", Piece.KING to "king.mcm",
+        )
+        val WHITE_LOOK = TeamLook(
+            albedo = floatArrayOf(0.5f, 0.48f, 0.44f), vein = floatArrayOf(0.27f, 0.255f, 0.235f, 0.4f),
+            grime = floatArrayOf(0.075f, 0.064f, 0.05f), dust = floatArrayOf(0.44f, 0.42f, 0.38f),
+            fresh = floatArrayOf(0.68f, 0.66f, 0.62f), gild = floatArrayOf(1.0f, 0.7f, 0.3f),
+            ember = floatArrayOf(0.55f, 0.95f, 2.6f), speck = 0.12f, wrap = 0.3f, roughK = 1f,
+        )
+        val BLACK_LOOK = TeamLook(
+            albedo = floatArrayOf(0.052f, 0.05f, 0.056f), vein = floatArrayOf(0.13f, 0.12f, 0.125f, 0.22f),
+            grime = floatArrayOf(0.15f, 0.14f, 0.13f), dust = floatArrayOf(0.17f, 0.16f, 0.15f),
+            fresh = floatArrayOf(0.115f, 0.11f, 0.115f), gild = floatArrayOf(0.62f, 0.36f, 0.17f),
+            ember = floatArrayOf(2.8f, 0.7f, 0.14f), speck = 0.4f, wrap = 0.05f, roughK = 0.7f,
+        )
+        private val HALL_EMBER = floatArrayOf(2.6f, 0.9f, 0.25f)
+        private val FLOOR_COL = floatArrayOf(0.11f, 0.105f, 0.1f)
+        private val SPARK_HOT = floatArrayOf(3f, 2.3f, 1.6f)
     }
 
-    // ---- GL resources
-    private var lit: Program? = null
-    private lateinit var decalProg: Program
-    private lateinit var particleProg: Program
-    private val models = HashMap<Int, ModelGeom>()
-    private val modelMeshes = HashMap<Int, List<Mesh>>()
-    private lateinit var boardMesh: Mesh
-    private lateinit var cubeMesh: Mesh
-    private lateinit var shardMesh: Mesh
-    private lateinit var candleMesh: Mesh
-    private var quadVbo = 0
-    private var particleVbo = 0
-    private val maxParticles = 4000
-    private val particleData = floatBuffer(maxParticles * 8)
+    // ---- assets and GL
+    private val models = HashMap<Int, StatueModel>()
+    private var boardData: ModelData? = null
+    private var world: World? = null
+    private val r = Renderer()
+    private var glReady = false
+    private var pebbleVao = 0
+    private val fp = FrameParams()
 
     // ---- state
     private val statues = arrayOfNulls<Statue>(64)
     private val doomed = ArrayList<Statue>()
     private val anims = ArrayList<Anim>()
-    private val particles = ArrayList<Particle>()
-    private val debris = ArrayList<Debris>()
-    private val candles = ArrayList<Candle>()
-    private val motes = ArrayList<Particle>()
+    private val pending = ArrayList<Anim>()
+    private val particles = Particles(5000)
+    private val rubble = Rubble()
+    private val colliders = ArrayList<Collider>()
     private var time = 0f
+    private var realTime = 0f
+    private var hitStop = 0f
+    private var flash = 0f
+    private val flashCol = floatArrayOf(1f, 0.8f, 0.6f)
+    private var aberrKick = 0f
 
     var selected = -1
     var targets: List<Int> = emptyList()
@@ -162,72 +221,64 @@ class Scene(var listener: SceneListener) {
     var checkSq = -1
 
     // ---- camera
-    private var width = 1
-    private var height = 1
-    var camYaw = 0f
+    private var viewW = 1
+    private var viewH = 1
+    private var camYaw = 0f
     private var camYawTarget = 0f
-    var camPitch = DEFAULT_PITCH
-    private var pitchOffset = 0f
-    var zoom = 1f
+    private var camPitch = DEFAULT_PITCH
+    private var zoom = 1f
     private var focusX = 0f
+    private var focusY = 0.3f
     private var focusZ = 0f
+    private var battle = false
     private var battleX = 0f
+    private var battleY = 0.5f
     private var battleZ = 0f
-    private var battleZoom = 1f
-    private var battleActive = false
-    private var battleTargetZoom = 0.5f
-    private var shake = 0f
-    private var vp = M4.identity()
-    private var proj = M4.identity()
-    private val eye = FloatArray(3)
+    private var battleDist = 4f
+    private var battleYaw = 0f
+    private var battlePitch = 0.5f
+    private var battleMix = 0f
+    private var trauma = 0f
+    private var lookFocusOn = false
+    private var lookFocusX = 0f
+    private var lookFocusZ = 0f
 
-    val busy get() = anims.isNotEmpty()
+    // ---- frame pacing
+    private var slowTime = 0f
+    private var paceTime = 0f
+
+    val busy get() = anims.isNotEmpty() || pending.isNotEmpty()
+
+    /** Debug switches for the desktop preview: 1 sprites, 2 floor, 4 hall, 8 statues off. */
+    var debugOff = 0
 
     init {
-        val rnd = Random(11)
-        for (i in 0 until 12) {
-            val ang = (i / 12f) * 2 * PI.toFloat() + rnd.nextFloat() * 0.3f
-            val r = 9.5f + rnd.nextFloat() * 3f
-            candles.add(Candle(cos(ang) * r, 4.5f + rnd.nextFloat() * 3f, sin(ang) * r, rnd.nextFloat() * 6.28f))
-        }
-        for (i in 0 until 60) {
-            val l = 4f + rnd.nextFloat() * 6f
-            motes.add(Particle((rnd.nextFloat() - 0.5f) * 14f, rnd.nextFloat() * 5f, (rnd.nextFloat() - 0.5f) * 14f,
-                0f, 0.15f + rnd.nextFloat() * 0.2f, 0f, rnd.nextFloat() * l, l, 1f, 0.8f, 0.45f, 0.5f,
-                0.05f + rnd.nextFloat() * 0.05f, 0f, 0f, 0f, true))
-        }
+        rubble.onCrumble = { c -> crumbleDust(c) }
+        rubble.onThud = { x, y, z, s -> if (s > 2.5f) dust(x, y, z, 2, 0.25f, 0.1f) }
     }
 
     // ------------------------------------------------------------------ GL lifecycle
 
+    /** Loads models (once) and creates all GL objects; call again after the context is lost. */
     fun initGl() {
-        lit = Program(Shaders.LIT_VS, Shaders.LIT_FS)
-        decalProg = Program(Shaders.DECAL_VS, Shaders.DECAL_FS)
-        particleProg = Program(Shaders.PARTICLE_VS, Shaders.PARTICLE_FS)
-        for (t in Piece.PAWN..Piece.KING) {
-            val g = models.getOrPut(t) { StatueModels.build(t) }
-            modelMeshes[t] = g.parts.map { Mesh(it.data) }
+        val src = assets ?: throw IllegalStateException("no asset source")
+        if (models.isEmpty()) {
+            for ((t, f) in FILES) models[t] = StatueModel(t, src.open(f).use { ModelData.load(it) })
+            boardData = src.open("board.mcm").use { ModelData.load(it) }
         }
-        boardMesh = Mesh(StatueModels.board())
-        cubeMesh = Mesh(StatueModels.debrisCube())
-        shardMesh = Mesh(StatueModels.debrisShard())
-        candleMesh = Mesh(StatueModels.candle())
-        val ids = IntArray(2)
-        GLES30.glGenBuffers(2, ids, 0)
-        quadVbo = ids[0]
-        particleVbo = ids[1]
-        val q = floatBuffer(12)
-        q.put(floatArrayOf(-1f, -1f, 1f, -1f, 1f, 1f, -1f, -1f, 1f, 1f, -1f, 1f)).position(0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadVbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 48, q, GLES30.GL_STATIC_DRAW)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, particleVbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, maxParticles * 32, null, GLES30.GL_DYNAMIC_DRAW)
+        r.init()
+        for (m in models.values) m.gpu = GpuModel(m.data.meshes)
+        val w = World(boardData!!)
+        world = w
+        Ground.frameHalf = w.frameHalf
+        pebbleVao = w.pieces.instancedVao(r.pebbleVbo, 3)
+        glReady = true
     }
 
     fun resize(w: Int, h: Int) {
-        width = max(1, w)
-        height = max(1, h)
-        GLES30.glViewport(0, 0, width, height)
+        viewW = max(1, w)
+        viewH = max(1, h)
+        if (glReady) r.resize(viewW, viewH)
     }
 
     // ------------------------------------------------------------------ board state
@@ -235,27 +286,30 @@ class Scene(var listener: SceneListener) {
     private fun sqX(sq: Int) = Square.file(sq) - 3.5f
     private fun sqZ(sq: Int) = 3.5f - Square.rank(sq)
 
+    private fun newStatue(type: Int, color: Int, x: Float, z: Float) = Statue(models.getValue(type), color, x, z)
+
     /** Instantly place statues for [board] (new game, undo). */
     fun setBoard(board: IntArray) {
         anims.clear()
+        pending.clear()
         doomed.clear()
-        debris.clear()
-        battleActive = false
+        rubble.clear()
+        battle = false
+        lookFocusOn = false
+        hitStop = 0f
         for (sq in 0 until 64) {
             val p = board[sq]
-            statues[sq] = if (p == 0) null else Statue(Piece.type(p), Piece.color(p), sqX(sq), sqZ(sq))
+            statues[sq] = if (p == 0) null else newStatue(Piece.type(p), Piece.color(p), sqX(sq), sqZ(sq))
         }
     }
 
     fun setCameraSide(color: Int) {
-        camYawTarget = if (color == Piece.WHITE) 0f else PI.toFloat()
+        resetCamera(color)
         camYaw = camYawTarget
-        camPitch = DEFAULT_PITCH
-        zoom = 1f
     }
 
     fun resetCamera(color: Int) {
-        camYawTarget = if (color == Piece.WHITE) 0f else PI.toFloat()
+        camYawTarget = if (color == Piece.WHITE) 0f else PIF
         camPitch = DEFAULT_PITCH
         zoom = 1f
     }
@@ -263,242 +317,685 @@ class Scene(var listener: SceneListener) {
     fun orbit(dYaw: Float, dPitch: Float) {
         camYawTarget += dYaw
         camYaw += dYaw
-        camPitch = (camPitch + dPitch).coerceIn(0.35f, 1.45f)
+        camPitch = (camPitch + dPitch).coerceIn(0.3f, 1.42f)
     }
 
     fun zoomBy(f: Float) {
-        zoom = (zoom * f).coerceIn(0.45f, 1.25f)
+        zoom = (zoom * f).coerceIn(0.4f, 1.25f)
     }
 
-    // ------------------------------------------------------------------ choreography
+    // ------------------------------------------------------------------ small helpers
 
-    private fun model(s: Statue) = models.getOrPut(s.type) { StatueModels.build(s.type) }
+    private fun sound(s: Sfx) = listener.onSound(s)
 
-    private fun yawTowards(s: Statue, tx: Float, tz: Float) = atan2(tx - s.x, tz - s.z)
+    private fun shake(a: Float) { trauma = min(1f, trauma + a) }
 
-    private fun turn(s: Statue, target: () -> Float): Anim {
+    private fun flashOf(c: FloatArray, k: Float, amount: Float) {
+        flashCol[0] = c[0] * k; flashCol[1] = c[1] * k; flashCol[2] = c[2] * k
+        flash = max(flash, amount)
+    }
+
+    private fun look(s: Statue) = if (s.color == Piece.WHITE) WHITE_LOOK else BLACK_LOOK
+
+    private val tmp3 = FloatArray(3)
+
+    /** World position of a rest-space point carried by bone [bone] of [s]. */
+    private fun bonePoint(s: Statue, bone: Int, x: Float, y: Float, z: Float): FloatArray {
+        val out = FloatArray(3)
+        if (bone < 0) { out[0] = s.x; out[1] = s.y + y * s.scale; out[2] = s.z; return out }
+        Skin.point(s.bones, bone, x, y, z, out)
+        return out
+    }
+
+    private fun bonePivot(s: Statue, bone: Int): FloatArray {
+        val p = s.model.skel.pivot
+        return bonePoint(s, bone, p[bone * 3], p[bone * 3 + 1], p[bone * 3 + 2])
+    }
+
+    /** Where each statue's weapon tip or casting hand is, in world space. */
+    private fun weaponTip(s: Statue): FloatArray {
+        val rg = s.model.rig
+        return when (s.type) {
+            Piece.PAWN -> bonePoint(s, rg.handR, -0.155f, 1.395f, 0.131f)
+            Piece.KING -> bonePoint(s, rg.handR, 0f, 0.02f, 0.2f)
+            Piece.KNIGHT -> bonePoint(s, rg.rForeR, -0.162f, 1.286f, 0.225f)
+            Piece.BISHOP -> bonePoint(s, rg.handL, 0.205f, 1.38f, 0.19f)
+            Piece.QUEEN -> bonePoint(s, rg.handL, 0.215f, 0.77f, 0.18f)
+            else -> bonePoint(s, rg.top, 0f, 0.95f, 0.22f)
+        }
+    }
+
+    private fun yawTo(s: Statue, tx: Float, tz: Float) = atan2(tx - s.x, tz - s.z)
+
+    // ------------------------------------------------------------------ motion building blocks
+
+    private fun speedOf(t: Int) = when (t) {
+        Piece.PAWN -> 1.25f; Piece.KING -> 1.0f; Piece.BISHOP -> 1.35f
+        Piece.QUEEN -> 1.85f; Piece.ROOK -> 1.35f; else -> 1.4f
+    }
+
+    private fun strideOf(t: Int) = when (t) {
+        Piece.PAWN -> 0.62f; Piece.KING -> 0.72f; Piece.BISHOP -> 0.66f
+        Piece.QUEEN -> 0.9f; Piece.ROOK -> 0.92f; else -> 0.95f
+    }
+
+    /** Blend the action layer to [key] (null = rest) over [dur] seconds. */
+    private fun poseTo(s: Statue, key: Key?, dur: Float, ease: (Float) -> Float = ::smooth): Anim {
+        val from = Pose(s.n)
+        val zero = Pose(s.n)
+        return Tween(dur, onStart = { from.set(s.act) }, fn = { t ->
+            s.act.lerp(from, key?.pose(s.model.skel) ?: zero, ease(t))
+        })
+    }
+
+    private fun turnTo(s: Statue, yaw: () -> Float): Anim {
         var from = 0f
         var delta = 0f
-        return Tween(0.2f, onStart = { tw ->
+        return Tween(0.3f, onStart = { tw ->
             from = s.yaw
-            val to = target()
-            delta = atan2(sin(to - from), cos(to - from))
-            tw.dur = 0.05f + abs(delta) / PI.toFloat() * 0.4f
-        }, fn = { t -> s.yaw = from + delta * smooth(t) })
+            delta = wrapAngle(yaw() - from)
+            tw.dur = 0.08f + abs(delta) * 0.3f
+            if (abs(delta) > 0.25f) s.gaitTarget = 0.5f
+        }, fn = { t ->
+            val ny = from + delta * smooth(t)
+            s.phase += abs(ny - s.yaw) * (if (s.type == Piece.ROOK) 2.2f else 1.7f)
+            s.yaw = ny
+        }, onEnd = { s.gaitTarget = 0f })
     }
 
-    private fun face(s: Statue, tx: Float, tz: Float) = turn(s) { yawTowards(s, tx, tz) }
+    private fun face(s: Statue, tx: Float, tz: Float) = turnTo(s) { yawTo(s, tx, tz) }
 
-    private fun walk(s: Statue, jump: Boolean, target: () -> FloatArray): Anim {
-        var sx = 0f; var sz = 0f; var tx = 0f; var tz = 0f; var steps = 1
-        val heavy = s.type == Piece.ROOK
-        return Tween(0.5f, onStart = { tw ->
+    /** Walk / glide / hop to a point; the legs are driven by the distance covered. */
+    private fun travel(s: Statue, target: () -> FloatArray): Anim {
+        var sx = 0f; var sz = 0f; var tx = 0f; var tz = 0f; var ramp = 0.3f
+        return Tween(1f, onStart = { tw ->
             sx = s.x; sz = s.z
             val t = target(); tx = t[0]; tz = t[1]
             val d = sqrt((tx - sx) * (tx - sx) + (tz - sz) * (tz - sz))
-            steps = max(1, (d * 2.2f).toInt())
-            tw.dur = if (jump) 0.75f else (0.25f + d * 0.27f).coerceAtMost(1.7f)
-            if (!jump) listener.onSound(Sfx.MOVE)
+            tw.dur = max(0.2f, (d / speedOf(s.type) + 0.35f).coerceAtMost(3.0f))
+            ramp = min(0.35f, 0.4f / tw.dur)
+            if (d > 0.05f) {
+                s.gaitTarget = 1f
+                if (s.type == Piece.ROOK || s.type == Piece.KING || s.type == Piece.QUEEN) sound(Sfx.MOVE)
+            }
+        }, fn = { t ->
+            val e = travelCurve(t, ramp)
+            val nx = sx + (tx - sx) * e; val nz = sz + (tz - sz) * e
+            val moved = sqrt((nx - s.x) * (nx - s.x) + (nz - s.z) * (nz - s.z))
+            s.x = nx; s.z = nz
+            s.phase += moved / strideOf(s.type) * 2f * PIF
+        }, onEnd = { s.gaitTarget = 0f })
+    }
+
+    /** A point [stop] short of (tx, tz) on the way from the statue's position when evaluated. */
+    private fun towards(s: Statue, tx: Float, tz: Float, stop: Float): () -> FloatArray = {
+        var dx = tx - s.x; var dz = tz - s.z
+        val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-4f)
+        dx /= l; dz /= l
+        val go = max(0f, l - stop)
+        floatArrayOf(s.x + dx * go, s.z + dz * go)
+    }
+
+    private val knightCrouch = key(at(0, -0.035, 0),
+        "body" to d(-5), "neck" to d(12), "head" to d(-6),
+        "blU" to d(-20), "blL" to d(-26), "brU" to d(-20), "brL" to d(-26),
+        "flU" to d(-8), "flL" to d(18), "frU" to d(-8), "frL" to d(18), "rPelvis" to d(6))
+    private val knightAir = key(at(0, 0, 0),
+        "body" to d(-8), "neck" to d(-12), "head" to d(8), "tail" to d(-28),
+        "flU" to d(-62), "flL" to d(102), "frU" to d(-52), "frL" to d(92),
+        "blU" to d(38), "blL" to d(-14), "brU" to d(32), "brL" to d(-12),
+        "rPelvis" to d(14), "rChest" to d(6), "rArmR" to d(-40))
+    private val knightLand = key(at(0, -0.03, 0),
+        "body" to d(9), "neck" to d(16), "head" to d(-10), "tail" to d(12),
+        "flU" to d(-24), "flL" to d(6), "frU" to d(-18), "frL" to d(4),
+        "blU" to d(-12), "blL" to d(10), "brU" to d(-10), "brL" to d(8), "rPelvis" to d(-8))
+
+    /** The knight's leap: gather, sail over the board, crash down. */
+    private fun leap(s: Statue, target: () -> FloatArray, holdLanding: Boolean = false): Anim {
+        var sx = 0f; var sz = 0f; var tx = 0f; var tz = 0f; var hgt = 0.6f
+        val flight = Tween(0.62f, onStart = {
+            sx = s.x; sz = s.z
+            val t = target(); tx = t[0]; tz = t[1]
+            val d = sqrt((tx - sx) * (tx - sx) + (tz - sz) * (tz - sz))
+            hgt = 0.25f + d * 0.2f
+            sound(Sfx.SWING)
+            dust(s.x, 0.02f, s.z, 6, 0.6f, 0.16f)
         }, fn = { t ->
             val e = smooth(t)
-            s.x = lerp(sx, tx, e)
-            s.z = lerp(sz, tz, e)
-            if (jump) {
-                s.y = sin(t * PI.toFloat()) * 1.0f
-                s.lean = -0.4f * sin(t * PI.toFloat()) + 0.25f * sin(t * 2 * PI.toFloat()) * 0.3f
-            } else {
-                s.y = if (heavy) 0f else abs(sin(t * PI.toFloat() * steps)) * 0.05f
-                s.lean = (if (heavy) 0.05f else 0.1f) * sin(t * PI.toFloat())
-                if (Random.nextFloat() < (if (heavy) 0.9f else 0.35f)) dust(s.x, 0.05f, s.z, 1, 0.25f)
-            }
+            s.x = lerp(sx, tx, e); s.z = lerp(sz, tz, e)
+            s.y = hgt * 4f * t * (1f - t)
         }, onEnd = {
-            s.y = 0f; s.lean = 0f
-            if (jump) {
-                listener.onSound(Sfx.STOMP)
-                shake = max(shake, 0.12f)
-                dust(s.x, 0.05f, s.z, 18, 0.6f)
+            s.y = 0f
+            sound(Sfx.STOMP)
+            shake(0.22f)
+            dust(s.x, 0.02f, s.z, 14, 1.1f, 0.2f)
+            ring(s.x, s.z, 0.9f, floatArrayOf(0.5f, 0.45f, 0.4f), 0.25f)
+            s.wobble = 1f
+        })
+        return Seq(listOf(
+            poseTo(s, knightCrouch, 0.2f),
+            Par(listOf(flight, Seq(listOf(poseTo(s, knightAir, 0.22f, ::easeOut), wait(0.12f), poseTo(s, knightLand, 0.28f))))),
+            if (holdLanding) wait(0f) else poseTo(s, null, 0.3f),
+        ))
+    }
+
+    // ------------------------------------------------------------------ effects
+
+    private fun dust(x: Float, y: Float, z: Float, n: Int, speed: Float, size: Float, col: FloatArray? = null) {
+        val c = col ?: floatArrayOf(0.2f, 0.19f, 0.17f)
+        repeat(n) {
+            val a = Random.nextFloat() * 6.283f
+            val sp = speed * rnd(0.3f, 1f)
+            particles.spawn(Sprite.SMOKE, x + cos(a) * 0.05f, y + 0.03f, z + sin(a) * 0.05f,
+                cos(a) * sp, rnd(0.03f, 0.18f), sin(a) * sp, rnd(0.8f, 1.4f), size * rnd(0.7f, 1.3f),
+                c[0], c[1], c[2], 0.4f, growRate = size * 0.8f, dragK = 2.8f, gravity = 0.02f, fade = 0.08f)
+        }
+    }
+
+    private fun sparks(x: Float, y: Float, z: Float, n: Int, c: FloatArray, speed: Float, life: Float = 0.6f, up: Float = 1f) {
+        repeat(n) {
+            val a = Random.nextFloat() * 6.283f
+            val el = rnd(-0.3f, 1f) * up
+            val sp = speed * rnd(0.35f, 1f)
+            particles.spawn(Sprite.SPARK, x, y, z, cos(a) * sp, el * sp + rnd(0f, 1f), sin(a) * sp,
+                life * rnd(0.5f, 1.2f), rnd(0.006f, 0.014f), c[0], c[1], c[2], 1f,
+                dragK = 0.6f, gravity = -7f, streak = 0.035f, fade = 0f)
+        }
+    }
+
+    private fun glowAt(x: Float, y: Float, z: Float, size: Float, c: FloatArray, k: Float, life: Float) {
+        particles.spawn(Sprite.GLOW, x, y, z, 0f, 0f, 0f, life, size, c[0] * k, c[1] * k, c[2] * k, 1f, fade = 0f)
+    }
+
+    private fun ring(x: Float, z: Float, size: Float, c: FloatArray, k: Float) {
+        particles.spawn(Sprite.RING, x, Ground.y(x, z) + 0.012f, z, 0f, 0f, 0f, 0.55f, size * 0.25f,
+            c[0] * k, c[1] * k, c[2] * k, 1f, growRate = size * 2.2f, fade = 0f)
+    }
+
+    private fun beam(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, width: Float, c: FloatArray, k: Float, life: Float) {
+        particles.spawn(Sprite.BEAM, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, 0f, 0f, 0f, life, width,
+            c[0] * k, c[1] * k, c[2] * k, 1f, fade = 0f)
+        particles.axisLast(x1 - x0, y1 - y0, z1 - z0)
+    }
+
+    /** Stone dust: pale grit whatever the statue's colour, tinted a little toward it. */
+    private fun dustColor(l: TeamLook) = floatArrayOf(
+        0.13f + l.dust[0] * 0.25f, 0.125f + l.dust[1] * 0.25f, 0.118f + l.dust[2] * 0.25f)
+
+    private fun crumbleDust(c: Chunk) {
+        val l = if (c.team == Piece.WHITE) WHITE_LOOK else BLACK_LOOK
+        val dc = dustColor(l)
+        repeat(2) {
+            particles.spawn(Sprite.SMOKE, c.pos[0] + rnd(-0.03f, 0.03f), c.pos[1] + 0.02f, c.pos[2] + rnd(-0.03f, 0.03f),
+                rnd(-0.1f, 0.1f), rnd(0.08f, 0.2f), rnd(-0.1f, 0.1f), rnd(1f, 1.6f), c.radius * 1.6f,
+                dc[0], dc[1], dc[2], 0.3f, growRate = 0.12f, dragK = 1.5f, fade = 0.2f)
+        }
+        val e = l.ember
+        particles.spawn(Sprite.SPARK, c.pos[0], c.pos[1] + 0.02f, c.pos[2], rnd(-0.2f, 0.2f), rnd(0.4f, 0.9f), rnd(-0.2f, 0.2f),
+            rnd(0.5f, 0.9f), 0.008f, e[0], e[1], e[2], 1f, dragK = 0.5f, gravity = 0.5f, streak = 0.04f, fade = 0f)
+    }
+
+    private fun stepDust(s: Statue, side: Int) {
+        val rg = s.model.rig
+        when (s.type) {
+            Piece.ROOK -> {
+                dust(s.x, 0.02f, s.z, 8, 0.7f, 0.15f)
+                shake(0.04f)
+                sound(Sfx.STOMP)
             }
-        })
-    }
-
-    private fun armMatrix(g: ModelGeom, part: PartGeom, angle: Float): FloatArray =
-        M4.mul(M4.translate(part.pivot[0], part.pivot[1], part.pivot[2]), M4.rotX(angle), M4.translate(-part.pivot[0], -part.pivot[1], -part.pivot[2]))
-
-    private fun statueMatrix(s: Statue, g: ModelGeom): FloatArray {
-        val lp = g.leanPivotZ
-        return M4.mul(
-            M4.translate(s.x, s.y + s.lift, s.z), M4.rotY(s.yaw),
-            M4.translate(0f, 0f, lp), M4.rotX(s.lean), M4.translate(0f, 0f, -lp),
-            M4.scale(s.scale * STATUE_SCALE),
-        )
-    }
-
-    private fun weaponTip(s: Statue): FloatArray {
-        val g = model(s)
-        var m = statueMatrix(s, g)
-        g.parts.firstOrNull { it.isArm }?.let { m = M4.mul(m, armMatrix(g, it, s.arm)) }
-        return M4.transform(m, g.tip[0], g.tip[1], g.tip[2])
-    }
-
-    private fun brace(v: Statue, a: Statue, dur: Float): Anim {
-        var from = 0f; var delta = 0f
-        return Tween(dur, onStart = {
-            from = v.yaw
-            delta = atan2(sin(yawTowards(v, a.x, a.z) - from), cos(yawTowards(v, a.x, a.z) - from))
-        }, fn = { t ->
-            val e = smooth(t)
-            v.yaw = from + delta * e
-            v.arm = -0.5f * e
-            v.lean = -0.06f * e
-            v.glow = 0.25f * e
-        })
-    }
-
-    private fun melee(a: Statue, v: Statue): Anim {
-        val g = model(a)
-        val (backLean, hitLean) = when (a.type) {
-            Piece.ROOK -> -0.28f to 0.5f
-            Piece.KNIGHT -> -0.42f to 0.12f
-            else -> -0.12f to 0.2f
-        }
-        return Seq(listOf(
-            Par(listOf(
-                Tween(0.38f, fn = { t ->
-                    val e = smooth(t)
-                    a.arm = g.windup * e
-                    a.lean = backLean * e
-                }),
-                brace(v, a, 0.38f),
-            )),
-            call { listener.onSound(Sfx.SWING) },
-            Tween(0.13f, fn = { t ->
-                val e = easeIn(t)
-                a.arm = lerp(g.windup, g.strike, e)
-                a.lean = lerp(backLean, hitLean, e)
-            }),
-            call { impact(a, v) },
-            wait(0.3f),
-            Tween(0.32f, onStart = {}, fn = { t ->
-                val e = smooth(t)
-                a.arm = lerp(g.strike, 0f, e)
-                a.lean = lerp(hitLean, 0f, e)
-            }),
-        ))
-    }
-
-    private fun castBolt(a: Statue, v: Statue): Anim {
-        var sx = 0f; var sy = 0f; var sz = 0f
-        val tx = v.x; val tz = v.z
-        val ty = model(v).height * 0.5f
-        val col = if (a.color == Piece.WHITE) floatArrayOf(1f, 0.85f, 0.4f) else floatArrayOf(0.7f, 0.45f, 1f)
-        return Seq(listOf(
-            Par(listOf(
-                Tween(0.42f, fn = { t ->
-                    val e = smooth(t)
-                    a.arm = 1.3f * e
-                    a.lean = -0.05f * e
-                    a.glow = 0.8f * e
-                }),
-                brace(v, a, 0.42f),
-            )),
-            call { listener.onSound(Sfx.BOLT) },
-            Tween(0.42f, onStart = {
-                val tip = weaponTip(a); sx = tip[0]; sy = tip[1]; sz = tip[2]
-            }, fn = { t ->
-                val x = lerp(sx, tx, t)
-                val z = lerp(sz, tz, t)
-                val y = lerp(sy, ty, t) + sin(t * PI.toFloat()) * 0.35f
-                spark(x, y, z, col, 0.55f, 0f, 0.35f)
-                repeat(5) {
-                    spark(x, y, z, col, 0.09f + Random.nextFloat() * 0.06f, 0.6f, 0.5f)
+            Piece.KNIGHT -> {
+                val legs = if (side == 0) intArrayOf(rg.flL, rg.brL) else intArrayOf(rg.frL, rg.blL)
+                for (b in legs) {
+                    if (b < 0) continue
+                    val p = bonePivot(s, b)
+                    dust(p[0], 0.02f, p[2], 2, 0.35f, 0.09f)
                 }
-                spark(x, y, z, floatArrayOf(1f, 1f, 1f), 0.25f, 0f, 0.1f)
-            }),
-            call { impact(a, v) },
-            wait(0.2f),
-            Tween(0.35f, fn = { t ->
-                val e = smooth(t)
-                a.arm = 1.3f * (1 - e)
-                a.lean = -0.05f * (1 - e)
-                a.glow = 0.8f * (1 - e)
-            }),
-        ))
+                sound(Sfx.STEP)
+            }
+            Piece.QUEEN -> {}
+            else -> {
+                val b = if (side == 0) (if (rg.footL >= 0) rg.footL else rg.shinL) else (if (rg.footR >= 0) rg.footR else rg.shinR)
+                if (b < 0) return
+                val p = bonePivot(s, b)
+                dust(p[0], 0.02f, p[2], if (s.type == Piece.KING) 4 else 2, 0.35f, 0.08f)
+                if (s.type == Piece.KING) shake(0.02f)
+                sound(Sfx.STEP)
+            }
+        }
     }
 
-    private fun impact(a: Statue?, v: Statue) {
+    // ------------------------------------------------------------------ combat
+
+    /**
+     * Over-the-shoulder shot of a duel: the camera stands behind whichever fighter is on the player's side,
+     * a little off to one side, so the other fighter is seen across the board in depth (which suits a
+     * portrait screen) and the view never flips around to the far side. Each candidate angle is framed so
+     * both fighters fit on screen, and the angle that sees them best from closest wins.
+     */
+    private fun startCinematic(a: Statue, v: Statue, stop: Float) {
+        battle = true
+        var dx = v.x - a.x; var dz = v.z - a.z
+        val full = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+        dx /= full; dz /= full
+        // where the attacker will stand when the blow lands
+        val ax = if (stop > 0f) v.x - dx * stop else a.x
+        val az = if (stop > 0f) v.z - dz * stop else a.z
+        val sep = (if (stop > 0f) stop else full).coerceAtLeast(0.6f)
+        val behindA = atan2(-dx, -dz)
+        val behindV = atan2(dx, dz)
+        val nearIsA = abs(wrapAngle(behindA - camYawTarget)) <= abs(wrapAngle(behindV - camYawTarget))
+        val base = if (nearIsA) behindA else behindV
+        val pitch = 0.55f
+        val portrait = viewW < viewH
+        val near = (2.9f + sep * 0.45f) * (if (portrait) 1f else 0.88f)
+        val targets = arrayOf(floatArrayOf(ax, az, a.height * 0.55f, a.model.radius), floatArrayOf(v.x, v.z, v.height * 0.55f, v.model.radius))
+        val fighters = arrayOf(floatArrayOf(ax, az, a.height, a.model.radius), floatArrayOf(v.x, v.z, v.height, v.model.radius))
+        var best = Float.MAX_VALUE
+        var bestYaw = base; var bestDist = near; var bestX = (ax + v.x) * 0.5f; var bestZ = (az + v.z) * 0.5f
+        val shot = FloatArray(3)
+        for (off in floatArrayOf(0.62f, -0.62f, 0.9f, -0.9f, 0.32f, -0.32f, 0.16f, -0.16f)) {
+            val yaw = base + off
+            frameFighters(fighters, yaw, pitch, shot)
+            val d = max(near, shot[0]).coerceAtMost(9f)
+            val score = occlusion(shot[1], shot[2], yaw, pitch, d, targets, a, v) + (d - near) * 0.22f +
+                abs(wrapAngle(yaw - camYawTarget)) * 0.12f + abs(off) * 0.08f
+            if (score < best) { best = score; bestYaw = yaw; bestDist = d; bestX = shot[1]; bestZ = shot[2] }
+        }
+        battleYaw = camYawTarget + wrapAngle(bestYaw - camYawTarget)
+        battleX = bestX; battleZ = bestZ; battleY = 0.5f
+        battleDist = bestDist
+        battlePitch = pitch
+        lookFocusOn = true
+        lookFocusX = bestX; lookFocusZ = bestZ
+    }
+
+    /**
+     * Frames fighters (x, z, height, radius) for a camera at (yaw, pitch) aimed 0.5 above the floor:
+     * centres them across the screen and finds how far back the camera must stand to keep them all
+     * inside the frame with a margin. Writes (distance, focus x, focus z) into [out].
+     */
+    private fun frameFighters(f: Array<FloatArray>, yaw: Float, pitch: Float, out: FloatArray) {
+        val aspect = viewW.toFloat() / viewH
+        val tanY = tan((if (aspect < 1f) 0.92f else 0.68f) / 2)
+        val tanX = tanY * aspect
+        val sy = sin(yaw); val cy = cos(yaw); val sp = sin(pitch); val cp = cos(pitch)
+        var cx = 0f; var cz = 0f
+        for (q in f) { cx += q[0]; cz += q[1] }
+        cx /= f.size; cz /= f.size
+        // camera basis: right, up, and forward (from the eye into the scene)
+        val rx = cy; val rz = -sy
+        val ux = -sy * sp; val uy = cp; val uz = -cy * sp
+        val fx = -sy * cp; val fy = -sp; val fz = -cy * cp
+        var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
+        for (q in f) {
+            val lat = (q[0] - cx) * rx + (q[1] - cz) * rz
+            lo = min(lo, lat - q[3]); hi = max(hi, lat + q[3])
+        }
+        val shift = (lo + hi) * 0.5f
+        cx += rx * shift; cz += rz * shift
+        var need = 0f
+        for (q in f) for (y in floatArrayOf(0f, q[2])) {
+            val px = q[0] - cx; val py = y - 0.5f; val pz = q[1] - cz
+            val lat = abs(px * rx + pz * rz) + q[3]
+            val up = abs(px * ux + py * uy + pz * uz)
+            val dep = px * fx + py * fy + pz * fz
+            need = max(need, max(lat / (0.8f * tanX), up / (0.84f * tanY)) - dep)
+        }
+        out[0] = need; out[1] = cx; out[2] = cz
+    }
+
+    /**
+     * How much bystanders would hide the targets (x, z, aim height, radius) from a camera orbiting the
+     * focus at (yaw, pitch, dist). The targets also hide each other.
+     */
+    private fun occlusion(fx: Float, fz: Float, yaw: Float, pitch: Float, dist: Float,
+                          targets: Array<FloatArray>, a: Statue?, v: Statue?): Float {
+        val cp = cos(pitch)
+        val ex = fx + dist * sin(yaw) * cp; val ey = 0.5f + dist * sin(pitch); val ez = fz + dist * cos(yaw) * cp
+        var score = 0f
+        for ((k, tg) in targets.withIndex()) {
+            val dx = tg[0] - ex; val dy = tg[2] - ey; val dz = tg[1] - ez
+            val hl2 = dx * dx + dz * dz
+            fun test(ox: Float, oz: Float, r: Float, h: Float) {
+                val t = (((ox - ex) * dx + (oz - ez) * dz) / hl2).coerceIn(0f, 0.97f)
+                val cx = ex + dx * t - ox; val cz = ez + dz * t - oz
+                val d = sqrt(cx * cx + cz * cz)
+                val y = ey + dy * t
+                if (d < r && y < h) score += (1f - d / r) + 0.3f
+            }
+            for (s in statues) {
+                if (s == null || s === a || s === v) continue
+                test(s.x, s.z, s.model.radius + 0.08f, s.height + 0.05f)
+            }
+            for ((j, o) in targets.withIndex()) if (j != k) test(o[0], o[1], o[3] + 0.06f, o[2] / 0.55f)
+        }
+        return score
+    }
+
+    private fun stopDistance(t: Int) = when (t) {
+        Piece.PAWN -> 0.9f; Piece.KING -> 1.0f; Piece.KNIGHT -> 0.95f; Piece.ROOK -> 0.92f; else -> 0f
+    }
+
+    private fun endCinematic() {
+        battle = false
+        lookFocusOn = false
+    }
+
+    private fun hitStop(s: Float) { hitStop = max(hitStop, s) }
+
+    /** The blow lands: freeze-frame, shock, and cracks race through the victim before it bursts. */
+    private fun strike(a: Statue, v: Statue, hx: Float, hy: Float, hz: Float, power: Float) {
+        hitStop(0.08f + 0.03f * power)
+        shake(0.28f * power)
+        aberrKick = 1f
+        val ve = look(v).ember
+        flashOf(ve, 0.25f, 0.3f)
+        sound(Sfx.IMPACT)
+        sound(Sfx.CRACK)
+        sparks(hx, hy, hz, 26, SPARK_HOT, 3.2f, 0.45f)
+        sparks(hx, hy, hz, 18, ve, 2.2f, 0.7f)
+        glowAt(hx, hy, hz, 0.45f, ve, 1.2f, 0.25f)
+        dust(hx, hy - 0.1f, hz, 4, 0.6f, 0.1f, dustColor(look(v)))
+        v.restPoint(hx, hy, hz, v.crackOrigin)
+        v.crackOrigin[1] = v.crackOrigin[1].coerceIn(0.05f, v.model.height)
+        v.acting = true
+        var dx = v.x - a.x; var dz = v.z - a.z
+        val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+        dx /= l; dz /= l
+        pending.add(Seq(listOf(
+            Par(listOf(
+                poseTo(v, Poses.recoil(), 0.3f, ::easeOut),
+                Tween(0.34f, fn = { t -> v.crack = t; v.tremble = 1f; v.ember = 1f + 2f * t }),
+            )),
+            call { shatter(v, a.type, hx, hy, hz, dx, dz, power, collapse = false, notify = true) },
+        )))
+    }
+
+    /** Breaks [v] into its baked fragments and hurls them away from the blow. */
+    private fun shatter(
+        v: Statue, attackerType: Int, hx: Float, hy: Float, hz: Float, dx: Float, dz: Float,
+        power: Float, collapse: Boolean, notify: Boolean,
+    ): List<Chunk> {
         doomed.remove(v)
-        val g = model(v)
-        var dx = 0f; var dz = 0f
-        if (a != null) {
-            dx = v.x - a.x; dz = v.z - a.z
-            val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
-            dx /= l; dz /= l
+        val m = v.model
+        val sc = v.scale
+        val look = look(v)
+        val rot = FloatArray(9)
+        val made = ArrayList<Chunk>()
+        for ((i, f) in m.data.frags.withIndex()) {
+            val c = Chunk(m, i, v.color, sc, v.noiseOfs)
+            Skin.point(v.bones, f.bone, f.cx, f.cy, f.cz, tmp3)
+            c.pos[0] = tmp3[0]; c.pos[1] = tmp3[1]; c.pos[2] = tmp3[2]
+            val o = f.bone * 16
+            for (col in 0 until 3) for (row in 0 until 3) rot[col * 3 + row] = v.bones[o + col * 4 + row] / sc
+            quatFromMatrix(rot, c.q)
+            c.hull = FloatArray(f.hull.size) { k -> (f.hull[k] - (if (k % 3 == 0) f.cx else if (k % 3 == 1) f.cy else f.cz)) * sc }
+            c.radius = f.radius * sc
+            val gyr = max(0.015f, c.radius * 0.6f)
+            c.invMass = 1f
+            c.invI = 1f / (0.4f * gyr * gyr)
+            val rx = c.pos[0] - hx; val ry = c.pos[1] - hy; val rz = c.pos[2] - hz
+            val dist = sqrt(rx * rx + ry * ry + rz * rz)
+            var ox = c.pos[0] - v.x; var oz = c.pos[2] - v.z
+            val ol = sqrt(ox * ox + oz * oz).coerceAtLeast(1e-3f)
+            ox /= ol; oz /= ol
+            if (collapse) {
+                c.v[0] = ox * rnd(0.15f, 0.8f); c.v[1] = rnd(-0.3f, 0.5f); c.v[2] = oz * rnd(0.15f, 0.8f)
+                for (k in 0 until 3) c.w[k] = rnd(-3f, 3f)
+            } else {
+                val blow = power * rnd(1.4f, 3.0f) * exp(-dist * 1.8f)
+                val out = power * rnd(0.3f, 1.0f)
+                c.v[0] = dx * blow + ox * out
+                c.v[1] = power * rnd(0.4f, 2.0f) + (c.pos[1] - v.y) * 0.7f
+                c.v[2] = dz * blow + oz * out
+                for (k in 0 until 3) c.w[k] = rnd(-9f, 9f) * power
+            }
+            c.life = rnd(6f, 9f)
+            c.updateRot(); c.buildMatrix()
+            rubble.chunks.add(c)
+            made.add(c)
         }
-        shatter(v, g.height, dx, dz)
-        listener.onSound(Sfx.SHATTER)
-        listener.onImpact(a?.type ?: 0, v.type)
+        // gravel and dust
+        val h = v.height
+        val pc = look.albedo
+        repeat(if (collapse) 110 else 80) {
+            val a = Random.nextFloat() * 6.283f
+            val rr = rnd(0f, 0.16f)
+            val py = rnd(0.05f, h * 0.9f)
+            val sp = if (collapse) rnd(0.2f, 1.2f) else rnd(0.6f, 3f) * power
+            val push = if (collapse) 0f else rnd(0f, 2f) * power
+            val tint = rnd(0.8f, 1.15f)
+            rubble.addPebble(v.x + cos(a) * rr, py, v.z + sin(a) * rr,
+                cos(a) * sp + dx * push, rnd(0.2f, 2.5f), sin(a) * sp + dz * push,
+                rnd(0.25f, 1.25f), pc[0] * tint, pc[1] * tint, pc[2] * tint, rnd(7f, 11f))
+        }
+        val dc = dustColor(look)
+        repeat(if (collapse) 30 else 22) {
+            val a = Random.nextFloat() * 6.283f
+            val sp = rnd(0.3f, 1.2f)
+            val k = rnd(0.75f, 1.2f)
+            particles.spawn(Sprite.SMOKE, v.x + cos(a) * 0.12f, rnd(0.05f, h * 0.8f), v.z + sin(a) * 0.12f,
+                cos(a) * sp + dx * 0.6f, rnd(0.0f, 0.3f), sin(a) * sp + dz * 0.6f,
+                rnd(1.2f, 2.4f), rnd(0.12f, 0.26f), dc[0] * k, dc[1] * k, dc[2] * k, 0.32f,
+                growRate = 0.28f, dragK = 2.2f, gravity = -0.04f, fade = 0.04f)
+        }
+        sparks(v.x, h * 0.5f, v.z, 34, look.ember, 3.5f, 0.9f)
+        particles.spawn(Sprite.GROUND_GLOW, v.x, 0.012f, v.z, 0f, 0f, 0f, 0.7f, 0.9f,
+            look.ember[0] * 0.4f, look.ember[1] * 0.4f, look.ember[2] * 0.4f, 1f, growRate = 0.6f, fade = 0f)
+        shake(if (collapse) 0.45f else 0.3f)
+        flashOf(look.ember, 0.18f, 0.25f)
+        sound(Sfx.SHATTER)
+        pending.add(Seq(listOf(wait(0.35f), call { sound(Sfx.CRUMBLE) })))
+        if (notify) listener.onImpact(attackerType, v.type)
+        return made
     }
 
-    private fun shatter(v: Statue, h: Float, dx: Float, dz: Float) {
-        shake = max(shake, 0.35f)
-        val n = 44 + (h * 26).toInt()
-        repeat(n) {
-            val ang = Random.nextFloat() * 2 * PI.toFloat()
-            val rr = Random.nextFloat() * 0.25f
-            val y = Random.nextFloat() * h * STATUE_SCALE
-            val out = 0.6f + Random.nextFloat() * 1.6f
-            val push = 1.2f + Random.nextFloat() * 2.4f
-            debris.add(Debris(
-                v.x + cos(ang) * rr, y, v.z + sin(ang) * rr,
-                cos(ang) * out + dx * push, 1.2f + Random.nextFloat() * 3.2f, sin(ang) * out + dz * push,
-                Random.nextFloat() * 6f, Random.nextFloat() * 6f,
-                (Random.nextFloat() - 0.5f) * 14f, (Random.nextFloat() - 0.5f) * 14f,
-                0.06f + Random.nextFloat() * Random.nextFloat() * 0.2f, v.color, Random.nextBoolean(),
-                4.5f + Random.nextFloat() * 1.5f,
-            ))
+    /** Unit quaternion (x, y, z, w) from a column-major 3x3 rotation. */
+    private fun quatFromMatrix(m: FloatArray, q: FloatArray) {
+        val m00 = m[0]; val m11 = m[4]; val m22 = m[8]
+        val tr = m00 + m11 + m22
+        if (tr > 0f) {
+            val s = sqrt(tr + 1f) * 2f
+            q[3] = 0.25f * s; q[0] = (m[5] - m[7]) / s; q[1] = (m[6] - m[2]) / s; q[2] = (m[1] - m[3]) / s
+        } else if (m00 > m11 && m00 > m22) {
+            val s = sqrt(1f + m00 - m11 - m22) * 2f
+            q[3] = (m[5] - m[7]) / s; q[0] = 0.25f * s; q[1] = (m[3] + m[1]) / s; q[2] = (m[6] + m[2]) / s
+        } else if (m11 > m22) {
+            val s = sqrt(1f + m11 - m00 - m22) * 2f
+            q[3] = (m[6] - m[2]) / s; q[0] = (m[3] + m[1]) / s; q[1] = 0.25f * s; q[2] = (m[7] + m[5]) / s
+        } else {
+            val s = sqrt(1f + m22 - m00 - m11) * 2f
+            q[3] = (m[1] - m[3]) / s; q[0] = (m[6] + m[2]) / s; q[1] = (m[7] + m[5]) / s; q[2] = 0.25f * s
         }
-        val dustCol = if (v.color == Piece.WHITE) floatArrayOf(0.75f, 0.7f, 0.62f) else floatArrayOf(0.25f, 0.22f, 0.3f)
-        repeat(34) {
-            val ang = Random.nextFloat() * 2 * PI.toFloat()
-            val sp = 0.3f + Random.nextFloat() * 1.1f
-            val l = 1.2f + Random.nextFloat() * 1.3f
-            particles.add(Particle(v.x, Random.nextFloat() * h * 0.8f, v.z,
-                cos(ang) * sp + dx * 0.5f, 0.2f + Random.nextFloat() * 0.6f, sin(ang) * sp + dz * 0.5f,
-                l, l, dustCol[0], dustCol[1], dustCol[2], 0.55f, 0.35f + Random.nextFloat() * 0.3f, 0.6f, -0.1f, 1.5f, false))
-        }
-        val sparkCol = if (v.color == Piece.WHITE) floatArrayOf(1f, 0.75f, 0.3f) else floatArrayOf(0.75f, 0.5f, 1f)
-        repeat(40) {
-            val ang = Random.nextFloat() * 2 * PI.toFloat()
-            val sp = 1.5f + Random.nextFloat() * 4f
-            val l = 0.4f + Random.nextFloat() * 0.6f
-            particles.add(Particle(v.x, h * 0.55f, v.z,
-                cos(ang) * sp, Random.nextFloat() * 4f, sin(ang) * sp,
-                l, l, sparkCol[0], sparkCol[1], sparkCol[2], 1f, 0.07f, 0f, -5f, 1f, true))
-        }
-        // flash
-        val l = 0.35f
-        particles.add(Particle(v.x, h * 0.5f, v.z, 0f, 0f, 0f, l, l, 1f, 0.9f, 0.7f, 0.9f, 2.4f, 2f, 0f, 0f, true))
+        val l = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+        for (k in 0 until 4) q[k] /= l
     }
 
-    private fun dust(x: Float, y: Float, z: Float, n: Int, speed: Float) {
-        repeat(n) {
-            val ang = Random.nextFloat() * 2 * PI.toFloat()
-            val sp = speed * (0.3f + Random.nextFloat())
-            val l = 0.7f + Random.nextFloat() * 0.6f
-            particles.add(Particle(x, y, z, cos(ang) * sp, 0.15f + Random.nextFloat() * 0.25f, sin(ang) * sp,
-                l, l, 0.55f, 0.5f, 0.45f, 0.35f, 0.18f + Random.nextFloat() * 0.12f, 0.35f, 0f, 2f, false))
+    /** The defender turns to meet the attacker and raises its guard. */
+    private fun brace(v: Statue, a: Statue): Anim = Par(listOf(
+        Seq(listOf(wait(0.12f), face(v, a.x, a.z))),
+        Seq(listOf(call { v.acting = true }, wait(0.15f), poseTo(v, Poses.brace(v.type), 0.35f))),
+    ))
+
+    /** Glowing streaks following the weapon tip while it swings. */
+    private fun trail(s: Statue, dur: Float, c: FloatArray): Anim {
+        var last: FloatArray? = null
+        return Tween(dur, onStart = { last = weaponTip(s) }, fn = {
+            val p = weaponTip(s)
+            val l = last
+            if (l != null) beam(l[0], l[1], l[2], p[0], p[1], p[2], 0.014f, c, 0.8f, 0.18f)
+            last = p
+        })
+    }
+
+    private fun meleeHitPoint(a: Statue, v: Statue, height: Float): FloatArray {
+        var dx = a.x - v.x; var dz = a.z - v.z
+        val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
+        dx /= l; dz /= l
+        return floatArrayOf(v.x + dx * v.model.radius * 0.8f, height, v.z + dz * v.model.radius * 0.8f)
+    }
+
+    private fun attack(a: Statue, v: Statue, tx: Float, tz: Float): Anim {
+        val steps = ArrayList<Anim>()
+        val ae = look(a).ember
+        steps.add(call { a.acting = true; startCinematic(a, v, stopDistance(a.type)) })
+        steps.add(Par(listOf(face(a, v.x, v.z), brace(v, a))))
+        when (a.type) {
+            Piece.PAWN -> {
+                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
+                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.4f))))
+                steps.add(call { sound(Sfx.SWING) })
+                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.13f, ::easeIn), trail(a, 0.13f, ae))))
+                steps.add(call { val p = meleeHitPoint(a, v, v.height * 0.55f); strike(a, v, p[0], p[1], p[2], 1f) })
+                steps.add(wait(0.35f))
+                steps.add(poseTo(a, null, 0.45f))
+            }
+            Piece.KING -> {
+                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
+                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.55f))))
+                steps.add(call { sound(Sfx.SWING) })
+                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.15f, ::easeIn), trail(a, 0.15f, ae))))
+                steps.add(call {
+                    val p = meleeHitPoint(a, v, v.height * 0.6f)
+                    strike(a, v, p[0], p[1], p[2], 1.35f)
+                    ring(v.x, v.z, 1.2f, ae, 0.5f)
+                })
+                steps.add(wait(0.4f))
+                steps.add(poseTo(a, null, 0.55f))
+            }
+            Piece.KNIGHT -> {
+                steps.add(leap(a, towards(a, v.x, v.z, stopDistance(a.type)), holdLanding = true))
+                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.38f, ::easeOut))))
+                steps.add(wait(0.12f))
+                steps.add(call { sound(Sfx.SWING) })
+                steps.add(Par(listOf(poseTo(a, Poses.strike(a.type), 0.16f, ::easeIn), trail(a, 0.16f, ae))))
+                steps.add(call {
+                    val p = meleeHitPoint(a, v, v.height * 0.6f)
+                    strike(a, v, p[0], p[1], p[2], 1.25f)
+                    sound(Sfx.STOMP)
+                    dust(a.x + (v.x - a.x) * 0.4f, 0.02f, a.z + (v.z - a.z) * 0.4f, 10, 1f, 0.18f)
+                })
+                steps.add(wait(0.35f))
+                steps.add(poseTo(a, null, 0.45f))
+            }
+            Piece.ROOK -> {
+                steps.add(travel(a, towards(a, v.x, v.z, stopDistance(a.type))))
+                steps.add(Par(listOf(face(a, v.x, v.z), poseTo(a, Poses.windup(a.type), 0.38f))))
+                steps.add(call { sound(Sfx.SWING) })
+                steps.add(poseTo(a, Poses.strike(a.type), 0.14f, ::easeIn))
+                steps.add(call {
+                    val p = meleeHitPoint(a, v, v.height * 0.62f)
+                    strike(a, v, p[0], p[1], p[2], 1.4f)
+                    ring(a.x + (v.x - a.x) * 0.5f, a.z + (v.z - a.z) * 0.5f, 1.4f, floatArrayOf(0.6f, 0.55f, 0.5f), 0.4f)
+                    dust(v.x, 0.02f, v.z, 12, 1.2f, 0.2f)
+                })
+                steps.add(wait(0.32f))
+                steps.add(poseTo(a, null, 0.32f, ::easeIn))
+                steps.add(call { sound(Sfx.STOMP); shake(0.15f); dust(a.x, 0.02f, a.z, 10, 0.8f, 0.16f); a.wobble = 1f })
+            }
+            Piece.BISHOP -> {
+                steps.add(Par(listOf(poseTo(a, Poses.windup(a.type), 0.55f), charge(a, 0.55f, ae))))
+                steps.add(poseTo(a, Poses.strike(a.type), 0.14f, ::easeIn))
+                steps.add(call {
+                    sound(Sfx.STOMP)
+                    shake(0.18f)
+                    val p = bonePoint(a, a.model.rig.handL, 0.205f, 0.01f, 0.145f)
+                    ring(p[0], p[2], 1.1f, ae, 0.9f)
+                    dust(p[0], 0.02f, p[2], 8, 0.9f, 0.14f)
+                    glowAt(p[0], 0.05f, p[2], 0.5f, ae, 1.5f, 0.3f)
+                })
+                steps.add(fireLine(a, v, ae))
+                steps.add(call {
+                    sound(Sfx.BOLT)
+                    for (k in 0 until 26) particles.spawn(Sprite.FIRE, v.x + rnd(-0.12f, 0.12f), rnd(0f, 0.3f), v.z + rnd(-0.12f, 0.12f),
+                        rnd(-0.2f, 0.2f), rnd(1.2f, 2.6f), rnd(-0.2f, 0.2f), rnd(0.4f, 0.8f), rnd(0.1f, 0.2f),
+                        ae[0] * 0.45f, ae[1] * 0.45f, ae[2] * 0.45f, 1f, growRate = 0.1f, dragK = 0.8f, fade = 0.05f)
+                    beam(v.x, 0f, v.z, v.x, 1.6f, v.z, 0.16f, ae, 1f, 0.35f)
+                    strike(a, v, v.x, v.height * 0.45f, v.z, 1.1f)
+                })
+                steps.add(wait(0.35f))
+                steps.add(poseTo(a, null, 0.5f))
+            }
+            else -> { // queen
+                steps.add(Par(listOf(poseTo(a, Poses.windup(a.type), 0.55f), charge(a, 0.55f, ae))))
+                steps.add(poseTo(a, Poses.strike(a.type), 0.12f, ::easeOut))
+                steps.add(bolt(a, v, ae))
+                steps.add(call { strike(a, v, v.x, v.height * 0.55f, v.z, 1.2f) })
+                steps.add(wait(0.35f))
+                steps.add(poseTo(a, null, 0.5f))
+            }
+        }
+        steps.add(call { endCinematic() })
+        steps.add(face(a, tx, tz))
+        steps.add(travel(a) { floatArrayOf(tx, tz) })
+        steps.add(turnTo(a) { a.homeYaw })
+        steps.add(call { a.acting = false })
+        return Seq(steps)
+    }
+
+    /** Light gathering at the caster's hand or crook. */
+    private fun charge(s: Statue, dur: Float, c: FloatArray): Anim = Tween(dur, fn = { t ->
+        val p = weaponTip(s)
+        s.ember = 1f + 2.5f * t
+        repeat(3) {
+            val a = Random.nextFloat() * 6.283f; val b = rnd(-1f, 1f)
+            val rr = rnd(0.25f, 0.45f)
+            val ox = cos(a) * sqrt(1 - b * b) * rr; val oy = b * rr; val oz = sin(a) * sqrt(1 - b * b) * rr
+            val life = 0.22f
+            particles.spawn(Sprite.SPARK, p[0] + ox, p[1] + oy, p[2] + oz, -ox / life, -oy / life, -oz / life,
+                life, 0.007f, c[0], c[1], c[2], 1f, streak = 0.03f, fade = 0.3f)
+        }
+        glowAt(p[0], p[1], p[2], 0.08f + 0.22f * t, c, 0.6f + t, 0.05f)
+    }, onEnd = { s.ember = 1f })
+
+    /** The queen's bolt: a crackling arc from her palm to the victim. */
+    private fun bolt(a: Statue, v: Statue, c: FloatArray): Anim = Seq(listOf(
+        call { sound(Sfx.BOLT); flashOf(c, 0.2f, 0.25f) },
+        Tween(0.26f, fn = { t ->
+            val p = weaponTip(a)
+            val k = min(1f, t * 1.6f)
+            val ex = lerp(p[0], v.x, k); val ey = lerp(p[1], v.height * 0.55f, k); val ez = lerp(p[2], v.z, k)
+            lightning(p[0], p[1], p[2], ex, ey, ez, c)
+            glowAt(p[0], p[1], p[2], 0.25f, c, 1.4f, 0.05f)
+            glowAt(ex, ey, ez, 0.3f, c, 1.2f, 0.05f)
+        }),
+    ))
+
+    private fun lightning(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, c: FloatArray) {
+        val segs = 9
+        var px = x0; var py = y0; var pz = z0
+        for (i in 1..segs) {
+            val t = i / segs.toFloat()
+            val j = if (i == segs) 0f else 0.09f
+            val nx = lerp(x0, x1, t) + rnd(-j, j); val ny = lerp(y0, y1, t) + rnd(-j, j); val nz = lerp(z0, z1, t) + rnd(-j, j)
+            beam(px, py, pz, nx, ny, nz, 0.022f, c, 1.3f, 0.05f)
+            beam(px, py, pz, nx, ny, nz, 0.006f, SPARK_HOT, 1f, 0.05f)
+            px = nx; py = ny; pz = nz
         }
     }
 
-    private fun spark(x: Float, y: Float, z: Float, c: FloatArray, size: Float, speed: Float, life: Float) {
-        val ang = Random.nextFloat() * 2 * PI.toFloat()
-        val up = (Random.nextFloat() - 0.3f) * speed
-        particles.add(Particle(x, y, z, cos(ang) * speed, up, sin(ang) * speed, life, life, c[0], c[1], c[2], 1f, size, -size * 0.8f, 0f, 1f, true))
+    /** The bishop's fire runs along the ground to the victim. */
+    private fun fireLine(a: Statue, v: Statue, c: FloatArray): Anim {
+        var sx = 0f; var sz = 0f
+        return Tween(0.4f, onStart = {
+            val p = bonePoint(a, a.model.rig.handL, 0.205f, 0.01f, 0.145f)
+            sx = p[0]; sz = p[2]
+        }, fn = { t ->
+            val x = lerp(sx, v.x, t); val z = lerp(sz, v.z, t)
+            repeat(3) {
+                particles.spawn(Sprite.FIRE, x + rnd(-0.06f, 0.06f), 0.02f, z + rnd(-0.06f, 0.06f), rnd(-0.1f, 0.1f), rnd(0.5f, 1.1f), rnd(-0.1f, 0.1f),
+                    rnd(0.3f, 0.55f), rnd(0.06f, 0.11f), c[0] * 0.4f, c[1] * 0.4f, c[2] * 0.4f, 1f, growRate = 0.05f, fade = 0.05f)
+            }
+            sparks(x, 0.05f, z, 1, c, 1.2f, 0.5f)
+            particles.spawn(Sprite.GROUND_GLOW, x, 0.012f, z, 0f, 0f, 0f, 0.5f, 0.35f, c[0] * 0.3f, c[1] * 0.3f, c[2] * 0.3f, 1f, fade = 0f)
+        })
     }
+
+    // ------------------------------------------------------------------ moves
 
     /** Animate move [m] played from position [before]; [onDone] runs on the GL thread at the end. */
     fun playMove(before: Position, m: Move, onDone: () -> Unit) {
-        val a = statues[m.from] ?: Statue(Piece.type(before.board[m.from]), before.side, sqX(m.from), sqZ(m.from))
+        val a = statues[m.from] ?: newStatue(Piece.type(before.board[m.from]), before.side, sqX(m.from), sqZ(m.from))
         val victimSq = when {
             m.isEnPassant -> m.to - 8 * before.side
             m.isCapture -> m.to
@@ -508,8 +1005,8 @@ class Scene(var listener: SceneListener) {
         statues[m.from] = null
         if (victimSq >= 0) statues[victimSq] = null
         statues[m.to] = a
+        if (victim != null) doomed.add(victim)
         val tx = sqX(m.to); val tz = sqZ(m.to)
-        val jump = a.type == Piece.KNIGHT
         val steps = ArrayList<Anim>()
 
         if (m.isCastle) {
@@ -518,105 +1015,140 @@ class Scene(var listener: SceneListener) {
             statues[rf] = null
             statues[rt] = rook
             val par = ArrayList<Anim>()
-            par.add(Seq(listOf(face(a, tx, tz), walk(a, false) { floatArrayOf(tx, tz) }, turn(a) { a.homeYaw })))
+            par.add(Seq(listOf(face(a, tx, tz), travel(a) { floatArrayOf(tx, tz) }, turnTo(a) { a.homeYaw })))
             if (rook != null) {
                 val rx = sqX(rt); val rz = sqZ(rt)
-                par.add(Seq(listOf(wait(0.15f), face(rook, rx, rz), walk(rook, false) { floatArrayOf(rx, rz) }, turn(rook) { rook.homeYaw })))
+                // the rook swings out toward the centre so it never walks through its king
+                val side = if (rook.color == Piece.WHITE) -0.45f else 0.45f
+                val mx = (rook.x + rx) / 2; val mz = (rook.z + rz) / 2 + side
+                par.add(Seq(listOf(
+                    wait(0.2f), face(rook, mx, mz), travel(rook) { floatArrayOf(mx, mz) },
+                    face(rook, rx, rz), travel(rook) { floatArrayOf(rx, rz) }, turnTo(rook) { rook.homeYaw },
+                )))
             }
             steps.add(Par(par))
         } else if (victim != null) {
-            doomed.add(victim)
-            val vx = victim.x; val vz = victim.z
-            steps.add(call {
-                battleActive = true
-                battleX = (a.x + vx) / 2; battleZ = (a.z + vz) / 2; battleTargetZoom = if (model(a).style == AttackStyle.CAST) 0.62f else 0.5f
-            })
-            steps.add(face(a, vx, vz))
-            if (model(a).style == AttackStyle.CAST) {
-                steps.add(castBolt(a, victim))
-                steps.add(walk(a, false) { floatArrayOf(tx, tz) })
-            } else {
-                val reach = when (a.type) { Piece.ROOK -> 0.66f; Piece.KNIGHT -> 0.8f; Piece.PAWN -> 0.78f; else -> 0.74f }
-                steps.add(walk(a, jump) {
-                    var dx = vx - a.x; var dz = vz - a.z
-                    val l = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-3f)
-                    dx /= l; dz /= l
-                    floatArrayOf(vx - dx * reach, vz - dz * reach)
-                })
-                steps.add(melee(a, victim))
-                steps.add(walk(a, false) { floatArrayOf(tx, tz) })
-            }
-            steps.add(call { battleActive = false })
-            steps.add(turn(a) { a.homeYaw })
+            steps.add(attack(a, victim, tx, tz))
+        } else if (a.type == Piece.KNIGHT) {
+            steps.add(face(a, tx, tz))
+            steps.add(leap(a, { floatArrayOf(tx, tz) }))
+            steps.add(turnTo(a) { a.homeYaw })
         } else {
             steps.add(face(a, tx, tz))
-            steps.add(walk(a, jump) { floatArrayOf(tx, tz) })
-            steps.add(turn(a) { a.homeYaw })
+            steps.add(travel(a) { floatArrayOf(tx, tz) })
+            steps.add(turnTo(a) { a.homeYaw })
         }
-        if (m.promo != 0) steps.add(transform(a, m.promo))
+        if (m.promo != 0) steps.add(transform(m.to, m.promo))
         steps.add(call(onDone))
         anims.add(Seq(steps))
     }
 
-    private fun transform(s: Statue, newType: Int): Anim {
-        val col = if (s.color == Piece.WHITE) floatArrayOf(1f, 0.85f, 0.4f) else floatArrayOf(0.7f, 0.5f, 1f)
+    /** Promotion: the pawn bursts in light and the new piece forms out of embers. */
+    private fun transform(sq: Int, newType: Int): Anim {
+        var next: Statue? = null
         return Seq(listOf(
-            Tween(0.45f, fn = { t ->
-                s.glow = t
-                s.scale = 1f - 0.85f * easeIn(t)
-                repeat(3) { spark(s.x + (Random.nextFloat() - 0.5f) * 0.6f, Random.nextFloat() * 1.2f, s.z + (Random.nextFloat() - 0.5f) * 0.6f, col, 0.12f, 0.8f, 0.6f) }
+            Tween(0.7f, onStart = {
+                statues[sq]?.let { s ->
+                    s.crackOrigin[0] = 0f; s.crackOrigin[1] = s.model.height * 0.5f; s.crackOrigin[2] = 0f
+                    s.acting = true
+                    closeUp(s, s.yaw, 0.42f, 3.2f)
+                }
+            }, fn = { t ->
+                statues[sq]?.let { s ->
+                    s.crack = t * 1.2f; s.tremble = t; s.ember = 1f + 3f * t
+                    if (Random.nextFloat() < 0.6f) sparks(s.x, rnd(0.1f, s.height), s.z, 1, look(s).ember, 1f, 0.6f)
+                }
             }),
             call {
-                s.type = newType
-                listener.onSound(Sfx.TRANSFORM)
-                repeat(50) { spark(s.x, 0.6f, s.z, col, 0.1f, 3f, 0.8f) }
+                val s = statues[sq] ?: return@call
+                sound(Sfx.TRANSFORM)
+                val bits = shatter(s, 0, s.x, s.height * 0.5f, s.z, 0f, 0f, 0.5f, collapse = true, notify = false)
+                for (c in bits) c.life = rnd(0.3f, 0.9f)
+                val n = newStatue(newType, s.color, s.x, s.z)
+                n.yaw = s.yaw
+                n.dissolve = 1f
+                n.acting = true
+                statues[sq] = n
+                next = n
             },
-            Tween(0.45f, fn = { t ->
-                s.scale = 0.15f + 0.85f * easeOut(t) + 0.12f * sin(t * PI.toFloat())
-                s.glow = 1f - t
-            }, onEnd = { s.scale = 1f; s.glow = 0f }),
+            Tween(1.1f, fn = { t ->
+                next?.let { n ->
+                    n.dissolve = 1f - smooth(t)
+                    n.glow = 1f - t
+                    n.ember = 1f + 2f * (1f - t)
+                    if (Random.nextFloat() < 0.7f) sparks(n.x, rnd(0f, n.height), n.z, 1, look(n).ember, 0.6f, 0.8f)
+                }
+            }, onEnd = { next?.let { it.dissolve = 0f; it.glow = 0f; it.ember = 1f; it.acting = false } }),
+            wait(0.35f),
+            call { endCinematic() },
         ))
     }
 
-    /** Checkmate: the fallen king topples and shatters while the victors raise their weapons. */
+    /**
+     * Brings the camera in close on one statue, seen from around [base] (a yaw; the statue's own yaw looks
+     * it in the face), picking the angle the other statues hide least.
+     */
+    private fun closeUp(s: Statue, base: Float, pitch: Float, dist: Float) {
+        battle = true
+        battleX = s.x; battleY = 0.55f; battleZ = s.z; battlePitch = pitch
+        battleDist = if (viewW < viewH) dist else dist * 0.85f
+        val tg = arrayOf(floatArrayOf(s.x, s.z, s.height * 0.6f, s.model.radius))
+        var best = Float.MAX_VALUE
+        for (off in floatArrayOf(0.55f, -0.55f, 0.9f, -0.9f, 0.2f, -0.2f)) {
+            val yaw = base + off
+            val sc = occlusion(s.x, s.z, yaw, pitch, battleDist, tg, s, null) + abs(off) * 0.05f +
+                abs(wrapAngle(yaw - camYawTarget)) * 0.03f
+            if (sc < best) { best = sc; battleYaw = camYawTarget + wrapAngle(yaw - camYawTarget) }
+        }
+        lookFocusOn = true; lookFocusX = s.x; lookFocusZ = s.z
+    }
+
+    /** Checkmate: the fallen king sinks to his knees and crumbles while the victors raise their weapons. */
     fun playDefeat(kingSq: Int, winner: Int, onDone: () -> Unit) {
         val k = statues[kingSq] ?: run { onDone(); return }
-        val col = if (winner == Piece.WHITE) floatArrayOf(1f, 0.8f, 0.35f) else floatArrayOf(0.7f, 0.45f, 1f)
         val cheer = ArrayList<Anim>()
         for (s in statues) {
             if (s == null || s.color != winner) continue
-            val delay = Random.nextFloat() * 0.4f
             cheer.add(Seq(listOf(
-                wait(delay),
-                Tween(0.5f, fn = { t -> s.arm = -1.6f * smooth(t); s.glow = 0.4f * t }),
-                Tween(0.9f, fn = { t -> s.y = abs(sin(t * PI.toFloat() * 2)) * 0.18f }),
-                Tween(0.5f, fn = { t -> s.arm = -1.6f * (1 - smooth(t)); s.glow = 0.4f * (1 - t) }),
+                wait(rnd(0f, 0.35f)),
+                call { s.acting = true },
+                poseTo(s, Poses.cheer(s.type), 0.5f, ::easeOut),
+                Tween(1.4f, fn = { t ->
+                    s.ember = 1f + 1.5f * sin(t * PIF)
+                    if (Random.nextFloat() < 0.15f) {
+                        val p = weaponTip(s)
+                        sparks(p[0], p[1], p[2], 2, look(s).ember, 0.8f, 0.8f)
+                    }
+                }),
+                poseTo(s, null, 0.7f),
+                call { s.acting = false; s.ember = 1f },
             )))
         }
         anims.add(Seq(listOf(
-            call { battleActive = true; battleX = k.x; battleZ = k.z; battleTargetZoom = 0.55f },
-            Tween(1.4f, fn = { t ->
-                k.glow = 0.6f * t
-                k.lean = -1.35f * easeIn(t)
-                k.arm = -0.7f * t
-                k.x += (Random.nextFloat() - 0.5f) * 0.01f
-            }),
+            call {
+                closeUp(k, k.yaw, 0.4f, 3.3f)
+                k.acting = true
+                k.crackOrigin[0] = 0f; k.crackOrigin[1] = k.model.height * 0.85f; k.crackOrigin[2] = 0.05f
+            },
+            Par(listOf(
+                poseTo(k, Poses.kingKneel, 1.1f, ::easeIn),
+                Tween(1.9f, fn = { t ->
+                    k.crack = t * 1.3f
+                    k.tremble = t
+                    k.ember = 1f + 3f * t
+                    if (Random.nextFloat() < 0.4f) sparks(k.x, rnd(0.2f, k.height), k.z, 1, look(k).ember, 0.8f, 0.6f)
+                }),
+                Seq(listOf(wait(1.05f), call { sound(Sfx.STOMP); shake(0.2f); dust(k.x, 0.02f, k.z, 14, 0.9f, 0.2f) })),
+            )),
             call {
                 statues[kingSq] = null
-                doomed.remove(k)
-                shatter(k, 1.5f, 0f, 0f)
-                listener.onSound(Sfx.SHATTER)
-                listener.onSound(Sfx.VICTORY)
-                battleActive = false
+                doomed.add(k)
+                shatter(k, 0, k.x, k.height * 0.6f, k.z, 0f, 0f, 0.6f, collapse = true, notify = false)
+                sound(Sfx.VICTORY)
+                pending.add(Seq(listOf(wait(1.6f), call { battle = false })))
             },
-            Par(cheer + listOf(Seq(List(6) { i ->
-                Seq(listOf(wait(0.3f), call {
-                    val x = (Random.nextFloat() - 0.5f) * 6f
-                    val z = (Random.nextFloat() - 0.5f) * 6f
-                    val y = 3f + Random.nextFloat() * 1.5f
-                    repeat(70) { spark(x, y, z, if (it % 3 == 0) floatArrayOf(1f, 1f, 1f) else col, 0.12f, 3.5f, 1.3f) }
-                }))
-            }))),
+            Par(cheer + listOf(wait(1.2f))),
+            call { lookFocusOn = false },
             call(onDone),
         )))
     }
@@ -625,27 +1157,27 @@ class Scene(var listener: SceneListener) {
 
     /** Returns the square under screen point (px, py), or -1. */
     fun pick(px: Float, py: Float): Int {
-        val inv = M4.invert(vp) ?: return -1
-        val nx = 2f * px / width - 1f
-        val ny = 1f - 2f * py / height
+        val inv = M4.invert(fp.vp) ?: return -1
+        val nx = 2f * px / viewW - 1f
+        val ny = 1f - 2f * py / viewH
         val n = M4.transform(inv, nx, ny, -1f)
         val f = M4.transform(inv, nx, ny, 1f)
         val ox = n[0] / n[3]; val oy = n[1] / n[3]; val oz = n[2] / n[3]
         var dx = f[0] / f[3] - ox; var dy = f[1] / f[3] - oy; var dz = f[2] / f[3] - oz
         val l = sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l
-        // statues first (vertical cylinders)
+        // statues first: a vertical cylinder per statue
         var best = -1
         var bestT = Float.MAX_VALUE
         val hl2 = dx * dx + dz * dz
         if (hl2 > 1e-6f) {
             for (sq in 0 until 64) {
                 val s = statues[sq] ?: continue
-                val h = model(s).height * STATUE_SCALE
                 val t = ((s.x - ox) * dx + (s.z - oz) * dz) / hl2
                 if (t < 0) continue
                 val cx = ox + dx * t - s.x; val cz = oz + dz * t - s.z
                 val y = oy + dy * t
-                if (cx * cx + cz * cz < 0.3f * 0.3f && y > -0.05f && y < h && t < bestT) { bestT = t; best = sq }
+                val rr = max(0.26f, s.model.radius + 0.06f)
+                if (cx * cx + cz * cz < rr * rr && y > -0.05f && y < s.height && t < bestT) { bestT = t; best = sq }
             }
         }
         if (best >= 0) return best
@@ -653,298 +1185,473 @@ class Scene(var listener: SceneListener) {
         val t = -oy / dy
         if (t < 0) return -1
         val x = ox + dx * t; val z = oz + dz * t
-        val file = (x + 4f).toInt().let { if (x + 4f < 0) -1 else it }
-        val rank = (4f - z).toInt().let { if (4f - z < 0) -1 else it }
-        if (file !in 0..7 || rank !in 0..7) return -1
+        if (x < -4f || x >= 4f || z <= -4f || z > 4f) return -1
+        val file = (x + 4f).toInt().coerceIn(0, 7)
+        val rank = (4f - z).toInt().coerceIn(0, 7)
         return Square.of(file, rank)
     }
 
     // ------------------------------------------------------------------ update
 
-    private fun update(dt: Float) {
+    fun frame(dt: Float) {
+        if (!glReady) return
+        val real = min(max(dt, 0f), 0.05f)
+        simulate(real)
+        render()
+        pace(real)
+    }
+
+    /** Advances the world by [real] seconds without drawing (hit-stop slows game time). */
+    fun simulate(real: Float) {
+        realTime += real
+        val scale = if (hitStop > 0f) { hitStop -= real; 0.06f } else 1f
+        update(real * scale, real)
+    }
+
+    /** Steps rendering quality down if frames stay slow. */
+    private fun pace(dt: Float) {
+        paceTime += dt
+        if (paceTime < 4f) return
+        if (dt > 0.034f) slowTime += dt else slowTime = max(0f, slowTime - dt * 0.5f)
+        if (slowTime > 2.5f) {
+            slowTime = 0f
+            r.degrade()
+        }
+    }
+
+    private fun update(dt: Float, real: Float) {
         time += dt
+        // animations; ones created while stepping start next frame
         val snapshot = ArrayList(anims)
         anims.clear()
         for (a in snapshot) if (!a.step(dt)) anims.add(a)
+        if (pending.isNotEmpty()) {
+            val p = ArrayList(pending)
+            pending.clear()
+            for (a in p) if (!a.step(dt)) anims.add(a)
+        }
 
-        // selection lift and glow
+        colliders.clear()
+        val idle = !busy
         for (sq in 0 until 64) {
             val s = statues[sq] ?: continue
-            val targetLift = if (sq == selected) 0.12f else 0f
-            s.lift += (targetLift - s.lift) * min(1f, dt * 10f)
+            s.ready += ((if (sq == selected && idle) 1f else 0f) - s.ready) * min(1f, dt * 6f)
+            updateStatue(s, dt)
+            colliders.add(Collider(s.x, s.z, s.model.radius, s.height))
         }
+        for (s in doomed) updateStatue(s, dt)
 
-        // particles
-        val pi = particles.iterator()
-        while (pi.hasNext()) {
-            val p = pi.next()
-            p.life -= dt
-            if (p.life <= 0f) { pi.remove(); continue }
-            p.vy += p.gravity * dt
-            val d = 1f / (1f + p.drag * dt)
-            p.vx *= d; p.vy *= d; p.vz *= d
-            p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
-            p.size = max(0.01f, p.size + p.grow * dt)
-            if (p.y < 0.01f && abs(p.x) < 4.7f && abs(p.z) < 4.7f) { p.y = 0.01f; p.vy = abs(p.vy) * 0.3f }
-        }
-        if (particles.size > maxParticles - 400) particles.subList(0, particles.size - (maxParticles - 400)).clear()
-
-        for (m in motes) {
-            m.life -= dt
-            m.x += sin(time * 0.5f + m.maxLife) * dt * 0.1f
-            m.y += m.vy * dt
-            if (m.life <= 0f) {
-                m.life = m.maxLife
-                m.x = (Random.nextFloat() - 0.5f) * 14f; m.z = (Random.nextFloat() - 0.5f) * 14f; m.y = 0f
-            }
-        }
-
-        // debris physics
-        val di = debris.iterator()
-        while (di.hasNext()) {
-            val d = di.next()
-            d.life -= dt
-            if (d.life <= 0f) { di.remove(); continue }
-            if (!d.resting) {
-                d.vy -= 9.8f * dt
-                d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt
-                d.rx += d.wx * dt; d.ry += d.wy * dt
-                val floor = if (abs(d.x) < 4.7f && abs(d.z) < 4.7f) 0f else -1.22f
-                val r = d.size * 0.45f
-                if (d.y < floor + r) {
-                    d.y = floor + r
-                    if (abs(d.vy) < 0.6f) {
-                        d.resting = true
-                    } else {
-                        d.vy = -d.vy * 0.32f
-                        d.vx *= 0.6f; d.vz *= 0.6f
-                    }
-                }
-            } else if (d.life < 1.2f) {
-                d.y -= dt * 0.12f
-            }
-        }
+        rubble.update(dt, colliders)
+        ambient(dt)
+        particles.update(dt)
 
         // camera
-        val k = 1f - exp(-dt * 3f)
-        val bx = if (battleActive) battleX else 0f
-        val bz = if (battleActive) battleZ else 0f
-        focusX += (bx - focusX) * k
-        focusZ += (bz - focusZ) * k
-        battleZoom += ((if (battleActive) battleTargetZoom else 1f) - battleZoom) * k
-        pitchOffset += ((if (battleActive) -0.2f else 0f) - pitchOffset) * k
-        val dyaw = atan2(sin(camYawTarget - camYaw), cos(camYawTarget - camYaw))
-        camYaw += dyaw * (1f - exp(-dt * 2.2f))
-        shake *= exp(-dt * 5f)
+        val k = 1f - exp(-real * 2.6f)
+        battleMix += ((if (battle) 1f else 0f) - battleMix) * k
+        focusX += ((if (battle) battleX else 0f) - focusX) * k
+        focusZ += ((if (battle) battleZ else 0f) - focusZ) * k
+        focusY += ((if (battle) battleY else 0.3f) - focusY) * k
+        camYaw += wrapAngle(camYawTarget - camYaw) * (1f - exp(-real * 2.2f))
+        trauma = max(0f, trauma - real * 1.4f)
+        flash = max(0f, flash - real * 3.5f)
+        aberrKick = max(0f, aberrKick - real * 3f)
+    }
+
+    private fun updateStatue(s: Statue, dt: Float) {
+        // gait blend; when stopping, finish the current stride so the feet come together
+        s.gait += (s.gaitTarget - s.gait) * min(1f, dt * 7f)
+        if (s.gaitTarget == 0f && s.gait > 0.02f) {
+            val nextStop = (floor(s.phase / PIF) + 1f) * PIF
+            s.phase = min(nextStop - 1e-3f, s.phase + dt * 6f)
+        }
+        val step = floor(s.phase / PIF).toInt()
+        if (step != s.lastStep) {
+            if (s.gait > 0.3f) stepDust(s, step and 1)
+            s.lastStep = step
+        }
+        // where to look
+        var ty = 0f
+        if (lookFocusOn && !s.acting) {
+            val dx = lookFocusX - s.x; val dz = lookFocusZ - s.z
+            val d2 = dx * dx + dz * dz
+            if (d2 < 3.4f * 3.4f && d2 > 0.04f) ty = wrapAngle(atan2(dx, dz) - s.yaw).coerceIn(-1.1f, 1.1f)
+        }
+        s.lookYaw += (ty - s.lookYaw) * min(1f, dt * 4f)
+        s.wobble = max(0f, s.wobble - dt * 2.2f)
+        if (s.crack <= 0f) s.tremble = max(0f, s.tremble - dt * 3f)
+
+        // compose the pose
+        val p = s.pose
+        p.set(s.act)
+        val rg = s.model.rig
+        if (s.ready > 0.002f) p.add(Poses.ready(s.type).pose(s.model.skel), smooth(s.ready))
+        val t = time + s.seed
+        p.rot(rg.chest, 0.9f * sin(t * 1.25f))
+        p.rot(rg.rChest, 0.7f * sin(t * 1.1f))
+        p.rot(rg.lookHead, 0.8f * sin(t * 0.61f), 1.5f * sin(t * 0.37f))
+        p.rot(rg.neck, 1.2f * sin(t * 0.8f), 1.5f * sin(t * 0.43f))
+        if (s.gait > 0.002f) gait(s, p)
+        val lk = s.lookYaw / Pose.DEG
+        p.rot(rg.lookChest, 0f, lk * 0.35f)
+        p.rot(rg.lookHead, 0f, lk * 0.6f)
+        if (s.tremble > 0f) {
+            val a = 1.6f * s.tremble
+            p.rot(0, rnd(-a, a) * 0.4f, 0f, rnd(-a, a) * 0.4f)
+            p.rot(rg.chest, rnd(-a, a), rnd(-a, a), 0f)
+            p.rot(rg.head, rnd(-a, a), rnd(-a, a), 0f)
+        }
+        if (s.wobble > 0f) {
+            val w = s.wobble * s.wobble * 6f * sin(time * 22f)
+            p.rot(rg.spine, w); p.rot(rg.neck, w * 1.5f); p.rot(rg.mid, w * 0.3f); p.rot(rg.top, w * 0.5f); p.rot(rg.rChest, w)
+        }
+        // world transform (yaw about Y, uniform scale) and skinning
+        val c = cos(s.yaw); val sn = sin(s.yaw); val sc = s.scale
+        val wm = s.world
+        wm[0] = c * sc; wm[1] = 0f; wm[2] = -sn * sc; wm[3] = 0f
+        wm[4] = 0f; wm[5] = sc; wm[6] = 0f; wm[7] = 0f
+        wm[8] = sn * sc; wm[9] = 0f; wm[10] = c * sc; wm[11] = 0f
+        wm[12] = s.x; wm[13] = s.y; wm[14] = s.z; wm[15] = 1f
+        Skin.compute(s.model.skel, p, wm, s.bones)
+    }
+
+    /** Procedural locomotion layered over the action pose. */
+    private fun gait(s: Statue, p: Pose) {
+        val rg = s.model.rig
+        val w = s.gait
+        val ph = s.phase
+        val sn = sin(ph); val cs = cos(ph)
+        fun biped(a: Float, b: Float, legLen: Float, arms: Float) {
+            p.rot(rg.thighL, -a * sn * w); p.rot(rg.thighR, a * sn * w)
+            val kl = b * max(0f, cs) + 6f; val kr = b * max(0f, -cs) + 6f
+            p.rot(rg.shinL, kl * w); p.rot(rg.shinR, kr * w)
+            p.rot(rg.footL, -(-a * sn + kl) * 0.6f * w); p.rot(rg.footR, -(a * sn + kr) * 0.6f * w)
+            p.t[1] -= legLen * (1f - cos(a * Pose.DEG * abs(sn) * w))
+            p.rot(rg.pelvis, 0f, 6f * sn * w, 2.5f * sn * w)
+            p.rot(rg.spine, 4f * w, -5f * sn * w)
+            p.rot(rg.armL, arms * sn * w); p.rot(rg.armR, -arms * sn * w)
+            p.rot(rg.head, -2f * w, 2f * sn * w)
+        }
+        when (s.type) {
+            Piece.PAWN -> biped(26f, 46f, 0.5f, 7f)
+            Piece.KING -> biped(22f, 40f, 0.7f, 0f)
+            Piece.BISHOP -> biped(15f, 24f, 0.58f, 4f)
+            Piece.QUEEN -> {
+                p.t[1] += (0.05f + 0.01f * sin(ph * 2f)) * w
+                p.rot(rg.thighL, -6f * sn * w); p.rot(rg.thighR, 6f * sn * w)
+                p.rot(rg.spine, 4f * w)
+                p.rot(rg.armL, 4f * sn * w, 0f, 6f * w); p.rot(rg.armR, -4f * sn * w, 0f, -6f * w)
+            }
+            Piece.KNIGHT -> {
+                fun leg(u: Int, l: Int, phs: Float, front: Boolean) {
+                    p.rot(u, -24f * sin(phs) * w)
+                    p.rot(l, (if (front) 42f else -36f) * max(0f, cos(phs)) * w)
+                }
+                leg(rg.flU, rg.flL, ph, true); leg(rg.brU, rg.brL, ph, false)
+                leg(rg.frU, rg.frL, ph + PIF, true); leg(rg.blU, rg.blL, ph + PIF, false)
+                p.t[1] += 0.012f * abs(sn) * w
+                p.rot(rg.body, 1.5f * sin(ph * 2f) * w)
+                p.rot(rg.neck, 4f * sin(ph * 2f + 0.6f) * w)
+                p.rot(rg.tail, 0f, 8f * sn * w)
+                p.rot(rg.rPelvis, 3f * sin(ph * 2f + 1f) * w)
+            }
+            else -> { // the tower hops
+                p.t[1] += 0.075f * abs(sn) * w
+                p.rot(0, 5f * sin(ph * 2f) * w)
+                p.rot(rg.top, -3f * sin(ph * 2f) * w)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ ambience: fire, embers, dust in the air
+
+    private var moteTimer = 0f
+
+    private fun ambient(dt: Float) {
+        val w = world ?: return
+        for (b in w.braziers) {
+            val n = (dt * 70f + Random.nextFloat()).toInt()
+            repeat(n) {
+                val a = Random.nextFloat() * 6.283f; val rr = sqrt(Random.nextFloat()) * 0.32f
+                particles.spawn(Sprite.FIRE, b[0] + cos(a) * rr, b[1] - 0.06f, b[2] + sin(a) * rr,
+                    rnd(-0.08f, 0.08f), rnd(0.55f, 1.05f), rnd(-0.08f, 0.08f), rnd(0.45f, 0.85f), rnd(0.12f, 0.22f) * (1.1f - rr),
+                    1f, 1f, 1f, 0.75f, growRate = -0.12f, dragK = 0.6f, gravity = 0.3f, fade = 0.12f)
+            }
+            if (Random.nextFloat() < dt * 6f) {
+                particles.spawn(Sprite.SPARK, b[0] + rnd(-0.2f, 0.2f), b[1] + 0.05f, b[2] + rnd(-0.2f, 0.2f),
+                    rnd(-0.3f, 0.3f), rnd(0.8f, 1.8f), rnd(-0.3f, 0.3f), rnd(1.2f, 2.4f), rnd(0.005f, 0.009f),
+                    2.5f, 0.9f, 0.25f, 1f, dragK = 0.8f, gravity = 0.25f, streak = 0.03f, fade = 0.05f)
+            }
+            if (Random.nextFloat() < dt * 3f) {
+                particles.spawn(Sprite.SMOKE, b[0] + rnd(-0.1f, 0.1f), b[1] + 0.45f, b[2] + rnd(-0.1f, 0.1f),
+                    rnd(-0.05f, 0.05f), rnd(0.3f, 0.5f), rnd(-0.05f, 0.05f), rnd(3f, 4.5f), 0.25f,
+                    0.02f, 0.018f, 0.017f, 0.5f, growRate = 0.35f, dragK = 0.2f, fade = 0.15f)
+            }
+        }
+        moteTimer += dt
+        while (moteTimer > 0.06f) {
+            moteTimer -= 0.06f
+            particles.spawn(Sprite.MOTE, rnd(-6f, 6f), rnd(0.1f, 3.2f), rnd(-6f, 6f), rnd(-0.03f, 0.03f), rnd(-0.02f, 0.03f), rnd(-0.03f, 0.03f),
+                rnd(5f, 9f), rnd(0.006f, 0.013f), 0.5f, 0.55f, 0.65f, 0.6f, fade = 0.3f)
+        }
     }
 
     // ------------------------------------------------------------------ render
 
-    fun frame(dt: Float) {
-        update(min(dt, 0.05f))
-        render()
-    }
-
-    private fun setupCamera() {
-        val aspect = width.toFloat() / height
-        val fovY = if (aspect < 1f) 1.0f else 0.72f
+    private fun setupFrame() {
+        val aspect = viewW.toFloat() / viewH
+        val fovY = if (aspect < 1f) 0.92f else 0.68f
         val tanY = tan(fovY / 2)
         val tanX = tanY * aspect
-        val pitch = (camPitch + pitchOffset).coerceIn(0.3f, 1.45f)
-        // fit the near edge of the board (which is closer to the camera) across the screen width
-        val fit = max(4.35f / tanX + 4.0f * cos(pitch), 6.2f / tanY)
-        val dist = fit * zoom * battleZoom
-        val cp = cos(pitch); val spitch = sin(pitch)
-        val sx = (Random.nextFloat() - 0.5f) * shake * 0.25f
-        val sy = (Random.nextFloat() - 0.5f) * shake * 0.25f
-        eye[0] = focusX + dist * sin(camYaw) * cp + sx
-        eye[1] = 0.4f + dist * spitch + sy
-        eye[2] = focusZ + dist * cos(camYaw) * cp
-        // aim slightly toward the far side so the statues are centred on screen
-        val view = M4.lookAt(eye[0], eye[1], eye[2], focusX + sx, 0.4f + sy, focusZ)
-        proj = M4.perspective(fovY, aspect, 0.5f, 120f)
-        vp = M4.mul(proj, view)
+        val pitch = lerp(camPitch, battlePitch, battleMix).coerceIn(0.2f, 1.45f)
+        val fit = max(4.55f / tanX + 4.1f * cos(camPitch), 6.3f / tanY)
+        val dist = lerp(fit * zoom, battleDist, battleMix)
+        val yaw = camYaw + wrapAngle(battleYaw - camYaw) * battleMix
+        // handheld drift and impact shake
+        val tr = trauma * trauma
+        val hx = 0.004f * sin(realTime * 0.53f) + tr * 0.05f * sin(realTime * 41f)
+        val hy = 0.003f * sin(realTime * 0.71f + 1f) + tr * 0.05f * sin(realTime * 37f + 2f)
+        val cp = cos(pitch + hy); val sp = sin(pitch + hy)
+        val ex = focusX + dist * sin(yaw + hx) * cp
+        val ey = focusY + dist * sp
+        val ez = focusZ + dist * cos(yaw + hx) * cp
+        fp.eye[0] = ex; fp.eye[1] = ey; fp.eye[2] = ez
+        val view = M4.lookAt(ex, ey, ez, focusX, focusY, focusZ)
+        val proj = M4.perspective(fovY, aspect, 0.15f, 90f)
+        System.arraycopy(view, 0, fp.view, 0, 16)
+        System.arraycopy(proj, 0, fp.proj, 0, 16)
+        System.arraycopy(M4.mul(proj, view), 0, fp.vp, 0, 16)
+        fp.camRight[0] = view[0]; fp.camRight[1] = view[4]; fp.camRight[2] = view[8]
+        fp.camUp[0] = view[1]; fp.camUp[1] = view[5]; fp.camUp[2] = view[9]
+
+        // moonlight from a high window
+        val sx = 0.52f; val sy = 0.74f; val sz = 0.42f
+        val sl = sqrt(sx * sx + sy * sy + sz * sz)
+        fp.sunDir[0] = sx / sl; fp.sunDir[1] = sy / sl; fp.sunDir[2] = sz / sl
+        fp.sunCol[0] = 1.25f; fp.sunCol[1] = 1.45f; fp.sunCol[2] = 2.0f
+        val lv = M4.lookAt(fp.sunDir[0] * 20f, fp.sunDir[1] * 20f, fp.sunDir[2] * 20f, 0f, 0f, 0f)
+        val lp = M4.ortho(-7.6f, 7.6f, -7.6f, 7.6f, 4f, 40f)
+        System.arraycopy(M4.mul(lp, lv), 0, fp.lightVP, 0, 16)
+        fp.sky[0] = 0.056f; fp.sky[1] = 0.07f; fp.sky[2] = 0.108f
+        fp.ground[0] = 0.03f; fp.ground[1] = 0.024f; fp.ground[2] = 0.02f
+
+        // brazier fire
+        val w = world!!
+        for (i in 0 until 4) {
+            val b = w.braziers[i]
+            val fl = 0.82f + 0.12f * sin(realTime * 9.1f + i * 2f) + 0.08f * sin(realTime * 23.7f + i * 5f)
+            fp.ptPos[i * 4] = b[0]; fp.ptPos[i * 4 + 1] = b[1] + 0.25f; fp.ptPos[i * 4 + 2] = b[2]; fp.ptPos[i * 4 + 3] = 0.16f
+            fp.ptCol[i * 3] = 4.0f * fl; fp.ptCol[i * 3 + 1] = 1.9f * fl; fp.ptCol[i * 3 + 2] = 0.78f * fl
+        }
+        fp.fog[0] = 0.016f; fp.fog[1] = 0.02f; fp.fog[2] = 0.031f; fp.fog[3] = 0.04f
+        fp.fogH[0] = Ground.FLOOR; fp.fogH[1] = 1.4f; fp.fogH[2] = 0.22f; fp.fogH[3] = 0.035f
+        fp.time = time
+        fp.flash[0] = flashCol[0]; fp.flash[1] = flashCol[1]; fp.flash[2] = flashCol[2]; fp.flash[3] = flash
+        fp.aberr = 0.012f + 0.05f * aberrKick
+        fp.exposure = 1.15f
+        fp.bloomAmt = 0.14f
+        fp.sat = 0.84f
+        fp.vignette = 0.55f
+        fp.grain = 0.045f
+    }
+
+    private fun teamUniforms(p: Program, l: TeamLook) {
+        p.vec3("uAlbedo", l.albedo)
+        p.vec4("uVein", l.vein)
+        p.vec3("uGrimeCol", l.grime)
+        p.vec3("uDustCol", l.dust)
+        p.vec3("uFreshCol", l.fresh)
+        p.vec3("uGildCol", l.gild)
+        p.vec3("uEmberCol", l.ember)
+        p.f("uSpeck", l.speck)
+        p.f("uWrap", l.wrap)
+        p.f("uRoughK", l.roughK)
+    }
+
+    private fun drawHall(p: Program, depth: Boolean) {
+        val w = world ?: return
+        p.use()
+        p.mat4("uModel", IDENTITY)
+        if (!depth) {
+            p.f("uStatue", 0f)
+            p.vec3("uAlbedo", 0.5f, 0.5f, 0.5f)
+            p.vec4("uVein", 0f, 0f, 0f, 0f)
+            p.vec3("uGrimeCol", 0.035f, 0.03f, 0.026f)
+            p.vec3("uDustCol", 0.22f, 0.2f, 0.18f)
+            p.vec3("uFreshCol", 0.3f, 0.3f, 0.3f)
+            p.vec3("uGildCol", 0.6f, 0.45f, 0.2f)
+            p.vec3("uEmberCol", HALL_EMBER)
+            p.f("uEmber", 1f)
+            p.f("uSpeck", 0f); p.f("uWrap", 0.05f); p.f("uRoughK", 1f)
+            p.f("uWear", 0.9f)
+            p.vec3("uNoiseOfs", 0f, 0f, 0f)
+            p.f("uDissolve", 0f)
+            p.vec4("uCrack", 0f, 0f, 0f, 0f)
+            p.vec4("uGlow", 0f, 0f, 0f, 0f)
+            p.f("uFreshGlow", 0f)
+        }
+        w.pieces.bind()
+        if (!depth) w.pieces.draw(p, 0)
+        w.pieces.draw(p, 1)
+    }
+
+    private val IDENTITY = M4.identity()
+    private val GLOW_SEL = floatArrayOf(1f, 0.75f, 0.35f)
+    private val GLOW_CHECK = floatArrayOf(1.6f, 0.15f, 0.08f)
+
+    private fun drawStatue(p: Program, s: Statue, sq: Int, depth: Boolean) {
+        val m = s.model
+        val gpu = m.gpu ?: return
+        p.mat4v("uBones", s.bones, s.n)
+        var lod = 1
+        if (!depth) {
+            val dx = s.x - fp.eye[0]; val dy = s.y + 0.5f - fp.eye[1]; val dz = s.z - fp.eye[2]
+            lod = if (dx * dx + dy * dy + dz * dz < 12f * 12f) 0 else 1
+            teamUniforms(p, look(s))
+            p.vec3("uNoiseOfs", s.noiseOfs)
+            p.f("uWear", s.wear)
+            p.f("uEmber", s.ember)
+            p.f("uDissolve", s.dissolve)
+            if (s.crack > 0f) {
+                p.vec4("uCrack", s.crackOrigin[0], s.crackOrigin[1], s.crackOrigin[2], s.crack)
+                p.vec3v("uSeeds", m.seeds, Shaders.MAX_SEEDS)
+                p.i("uSeedCount", m.seedCount)
+            } else p.vec4("uCrack", 0f, 0f, 0f, 0f)
+            var g = s.glow
+            var gc = GLOW_SEL
+            val idle = !busy
+            if (sq >= 0 && sq == checkSq && idle) { g = max(g, 0.5f + 0.35f * sin(time * 6f)); gc = GLOW_CHECK }
+            else if (sq >= 0 && sq == selected) g = max(g, 0.35f + 0.12f * sin(time * 5f))
+            p.vec4("uGlow", gc[0], gc[1], gc[2], g)
+        }
+        gpu.bind()
+        gpu.draw(p, lod)
+    }
+
+    private fun drawStatues(p: Program, depth: Boolean) {
+        p.use()
+        if (!depth) { p.f("uStatue", 1f); p.f("uFreshGlow", 0f) }
+        for (sq in 0 until 64) statues[sq]?.let { drawStatue(p, it, sq, depth) }
+        for (s in doomed) drawStatue(p, s, -1, depth)
+    }
+
+    private fun drawChunks(p: Program, depth: Boolean) {
+        if (rubble.chunks.isEmpty()) return
+        p.use()
+        if (!depth) {
+            p.f("uStatue", 1f)
+            p.vec4("uCrack", 0f, 0f, 0f, 0f)
+            p.vec4("uGlow", 0f, 0f, 0f, 0f)
+            p.f("uEmber", 1f)
+            p.f("uWear", 1f)
+        }
+        var team = 0
+        for (c in rubble.chunks) {
+            val gpu = c.model.gpu ?: continue
+            p.mat4("uModel", c.matrix)
+            if (!depth) {
+                if (c.team != team) { team = c.team; teamUniforms(p, if (team == Piece.WHITE) WHITE_LOOK else BLACK_LOOK) }
+                p.vec3("uNoiseOfs", c.noiseOfs)
+                p.f("uDissolve", c.dissolve)
+                p.f("uFreshGlow", max(0f, 1.6f - c.age * 1.1f))
+            }
+            gpu.bind()
+            gpu.draw(p, c.model.data.frags[c.frag].mesh)
+        }
+    }
+
+    private fun drawPebbles(p: Program, depth: Boolean, count: Int) {
+        if (count == 0) return
+        val w = world ?: return
+        p.use()
+        if (!depth) {
+            p.f("uStatue", 1f)
+            teamUniforms(p, WHITE_LOOK)
+            p.vec3("uNoiseOfs", 0f, 0f, 0f)
+            p.f("uWear", 0.6f)
+            p.f("uDissolve", 0f)
+            p.vec4("uCrack", 0f, 0f, 0f, 0f)
+            p.vec4("uGlow", 0f, 0f, 0f, 0f)
+            p.f("uFreshGlow", 0f)
+            p.f("uEmber", 0f)
+        }
+        GLES30.glBindVertexArray(pebbleVao)
+        w.pieces.drawInstanced(p, w.pebbleIndex, count)
+    }
+
+    private fun writeSprites(): Int {
+        val buf = r.spriteBuf
+        buf.clear()
+        var n = 0
+        fun put(t: Int, x: Float, y: Float, z: Float, size: Float, cr: Float, cg: Float, cb: Float, a: Float,
+                ax: Float = 0f, ay: Float = 0f, az: Float = 0f, rot: Float = 0f, seed: Float = 0f) {
+            if (buf.remaining() < Sprite.FLOATS) return
+            buf.put(x).put(y).put(z).put(size).put(cr).put(cg).put(cb).put(a)
+            buf.put(ax).put(ay).put(az).put(t.toFloat()).put(seed).put(0f).put(0f).put(rot)
+            n++
+        }
+        // contact shadows first: they darken what is already drawn
+        for (s in statues) if (s != null) put(Sprite.SHADOW, s.x, 0.006f, s.z, s.model.radius * 2.1f, 0f, 0f, 0f, 0.5f * (1f - s.dissolve))
+        for (s in doomed) put(Sprite.SHADOW, s.x, 0.006f, s.z, s.model.radius * 2.1f, 0f, 0f, 0f, 0.5f)
+        n += particles.write(buf, true)
+        // board marks
+        if (!busy) {
+            if (lastFrom >= 0 && lastTo >= 0) {
+                for (sq in intArrayOf(lastFrom, lastTo)) put(Sprite.SQUARE, sqX(sq), 0.007f, sqZ(sq), 0.5f, 0.9f, 0.55f, 0.2f, 0.35f)
+            }
+            if (checkSq >= 0) {
+                val pulse = 0.6f + 0.4f * sin(time * 6f)
+                put(Sprite.GROUND_GLOW, sqX(checkSq), 0.008f, sqZ(checkSq), 0.85f, 2.2f, 0.25f, 0.1f, pulse)
+                put(Sprite.RUNE, sqX(checkSq), 0.009f, sqZ(checkSq), 0.55f, 2.4f, 0.3f, 0.1f, pulse, rot = -time * 0.8f)
+            }
+            if (selected >= 0) {
+                put(Sprite.GROUND_GLOW, sqX(selected), 0.008f, sqZ(selected), 0.7f, 1.6f, 1.0f, 0.45f, 0.55f)
+                put(Sprite.RUNE, sqX(selected), 0.009f, sqZ(selected), 0.52f, 2.2f, 1.5f, 0.7f, 0.95f, rot = time * 0.5f)
+            }
+            val pulse = 1f + 0.1f * sin(time * 4f)
+            for (t in targets) {
+                if (t in captureTargets) put(Sprite.RUNE, sqX(t), 0.009f, sqZ(t), 0.5f * pulse, 2.6f, 0.55f, 0.18f, 0.95f, rot = -time * 0.6f)
+                else put(Sprite.DOT, sqX(t), 0.009f, sqZ(t), 0.2f * pulse, 0.9f, 1.4f, 2.2f, 0.95f)
+            }
+        }
+        n += particles.write(buf, false)
+        // brazier halos in the haze
+        world?.let { w ->
+            for ((i, b) in w.braziers.withIndex()) {
+                val fl = 0.85f + 0.15f * sin(realTime * 9.1f + i * 2f)
+                put(Sprite.GLOW, b[0], b[1] + 0.25f, b[2], 1.5f, 0.5f * fl, 0.2f * fl, 0.06f * fl, 1f)
+            }
+        }
+        // pale shafts of moonlight
+        for (k in 0 until 3) {
+            val ox = -2.6f + k * 2.7f; val oz = 1.5f - k * 1.6f
+            val l = 9f
+            val cx = ox + fp.sunDir[0] * l * 0.5f; val cy = fp.sunDir[1] * l * 0.5f; val cz = oz + fp.sunDir[2] * l * 0.5f
+            put(Sprite.BEAM, cx, cy, cz, 0.55f + 0.2f * k, 0.022f, 0.028f, 0.042f, 1f,
+                fp.sunDir[0] * l, fp.sunDir[1] * l, fp.sunDir[2] * l, seed = k * 3.7f)
+        }
+        return n
     }
 
     private fun render() {
-        val lit = lit ?: return
-        setupCamera()
-        GLES30.glViewport(0, 0, width, height)
-        GLES30.glClearColor(FOG[0], FOG[1], FOG[2], 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glDepthMask(true)
-
-        lit.use()
-        lit.mat4("uVP", vp)
-        lit.vec3("uEye", eye)
-        lit.vec3("uFogColor", FOG)
-
-        // board and hall
-        lit.mat4("uModel", M4.identity())
-        lit.vec3("uStoneTint", 1f, 1f, 1f)
-        lit.vec3("uVeinColor", 0.62f, 0.6f, 0.58f)
-        lit.vec3("uTrimTint", WHITE_TRIM)
-        lit.vec3("uGlowColor", 0f, 0f, 0f)
-        lit.f("uGlow", 0f)
-        lit.f("uSeed", 3f)
-        lit.f("uWorldNoise", 1f)
-        lit.f("uNoiseScale", 1.1f)
-        boardMesh.draw()
-
-        for (c in candles) {
-            lit.mat4("uModel", M4.mul(M4.translate(c.x, c.y + sin(time * 0.8f + c.phase) * 0.15f, c.z), M4.scale(1.3f)))
-            candleMesh.draw()
+        setupFrame()
+        val w = world ?: return
+        r.pebbleBuf.clear()
+        val pebbles = rubble.writePebbles(r.pebbleBuf)
+        r.uploadPebbles(pebbles)
+        if (r.beginShadow(fp)) {
+            drawHall(r.depthRigid, true)
+            drawStatues(r.depthSkin, true)
+            drawChunks(r.depthRigid, true)
+            drawPebbles(r.depthInst, true, pebbles)
+            r.endShadow()
         }
-
-        // statues
-        lit.f("uWorldNoise", 0f)
-        lit.f("uNoiseScale", 3.2f)
-        val checkPulse = 0.55f + 0.45f * sin(time * 6f)
-        for (sq in 0 until 64) statues[sq]?.let { drawStatue(lit, it, sq) }
-        for (s in doomed) drawStatue(lit, s, -1)
-
-        // debris
-        for (d in debris) {
-            val white = d.color == Piece.WHITE
-            lit.vec3("uStoneTint", if (white) WHITE_STONE else BLACK_STONE)
-            lit.vec3("uVeinColor", if (white) WHITE_VEIN else BLACK_VEIN)
-            lit.f("uGlow", 0f)
-            lit.f("uSeed", d.size * 100f)
-            lit.mat4("uModel", M4.mul(M4.translate(d.x, d.y, d.z), M4.rotY(d.ry), M4.rotX(d.rx), M4.scale(d.size)))
-            if (d.shard) shardMesh.draw() else cubeMesh.draw()
-        }
-
-        drawDecals(checkPulse)
-        drawParticles()
-    }
-
-    private fun drawStatue(lit: Program, s: Statue, sq: Int) {
-        val g = model(s)
-        val meshes = modelMeshes[s.type] ?: return
-        val white = s.color == Piece.WHITE
-        lit.vec3("uStoneTint", if (white) WHITE_STONE else BLACK_STONE)
-        lit.vec3("uVeinColor", if (white) WHITE_VEIN else BLACK_VEIN)
-        lit.vec3("uTrimTint", if (white) WHITE_TRIM else BLACK_TRIM)
-        lit.f("uSeed", s.seed)
-        var glow = s.glow
-        var glowCol = GOLD_GLOW
-        if (sq >= 0 && sq == checkSq && !busy) { glow = max(glow, 0.35f + 0.3f * sin(time * 6f)); glowCol = RED_GLOW }
-        if (sq >= 0 && sq == selected) glow = max(glow, 0.35f + 0.15f * sin(time * 5f))
-        if (s.type == Piece.QUEEN && s.color == Piece.BLACK && glow > 0f && glowCol === GOLD_GLOW) glowCol = floatArrayOf(0.7f, 0.45f, 1f)
-        lit.vec3("uGlowColor", glowCol)
-        lit.f("uGlow", glow)
-        val base = statueMatrix(s, g)
-        for ((i, part) in g.parts.withIndex()) {
-            val m = if (part.isArm) M4.mul(base, armMatrix(g, part, s.arm)) else base
-            lit.mat4("uModel", m)
-            meshes[i].draw()
-        }
-    }
-
-    private fun decal(x: Float, z: Float, hx: Float, hz: Float, shape: Int, r: Float, g: Float, b: Float, a: Float, y: Float = 0.004f) {
-        decalProg.vec3("uCenter", x, y, z)
-        decalProg.vec2("uHalf", hx, hz)
-        decalProg.i("uShape", shape)
-        decalProg.vec4("uColor", r, g, b, a)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
-    }
-
-    private fun drawDecals(checkPulse: Float) {
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        GLES30.glDepthMask(false)
-        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-        GLES30.glPolygonOffset(-2f, -2f)
-        decalProg.use()
-        decalProg.mat4("uVP", vp)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadVbo)
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 8, 0)
-        GLES30.glDisableVertexAttribArray(1)
-        GLES30.glDisableVertexAttribArray(2)
-
-        if (!busy && lastFrom >= 0) {
-            for (sq in intArrayOf(lastFrom, lastTo)) decal(sqX(sq), sqZ(sq), 0.5f, 0.5f, 2, 1f, 0.75f, 0.25f, 0.28f)
-        }
-        // contact shadows
-        fun shadow(s: Statue) {
-            val f = (1f - s.y * 0.4f).coerceIn(0.3f, 1f)
-            decal(s.x, s.z, 0.46f * f * s.scale, 0.46f * f * s.scale, 3, 0f, 0f, 0f, 0.6f * f)
-        }
-        for (s in statues) if (s != null) shadow(s)
-        for (s in doomed) shadow(s)
-
-        if (!busy) {
-            if (checkSq >= 0) decal(sqX(checkSq), sqZ(checkSq), 0.75f, 0.75f, 0, 1f, 0.1f, 0.05f, 0.85f * checkPulse)
-            if (selected >= 0) {
-                val p = 0.8f + 0.2f * sin(time * 5f)
-                decal(sqX(selected), sqZ(selected), 0.62f, 0.62f, 0, 1f, 0.8f, 0.35f, 0.5f * p)
-                decal(sqX(selected), sqZ(selected), 0.5f, 0.5f, 1, 1f, 0.85f, 0.4f, 0.95f)
-            }
-            val pulse = 1f + 0.12f * sin(time * 4f)
-            for (t in targets) {
-                if (t in captureTargets) decal(sqX(t), sqZ(t), 0.52f * pulse, 0.52f * pulse, 1, 1f, 0.25f, 0.15f, 0.95f)
-                else decal(sqX(t), sqZ(t), 0.24f * pulse, 0.24f * pulse, 0, 0.45f, 0.85f, 1f, 0.95f)
-            }
-        }
-        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
-    }
-
-    private fun drawParticles() {
-        val fb = particleData
-        fb.clear()
-        var dustCount = 0
-        fun put(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, a: Float, s: Float) {
-            if (fb.position() >= maxParticles * 8) return
-            fb.put(x).put(y).put(z).put(r).put(g).put(b).put(a).put(s)
-        }
-        // alpha-blended dust first
-        for (p in particles) if (!p.additive) {
-            val f = p.life / p.maxLife
-            put(p.x, p.y, p.z, p.r, p.g, p.b, p.a * f, p.size); dustCount++
-        }
-        var glowCount = 0
-        for (p in particles) if (p.additive) {
-            val f = p.life / p.maxLife
-            put(p.x, p.y, p.z, p.r, p.g, p.b, p.a * f, p.size); glowCount++
-        }
-        for (m in motes) {
-            val f = sin(m.life / m.maxLife * PI.toFloat())
-            put(m.x, m.y, m.z, m.r, m.g, m.b, m.a * f, m.size); glowCount++
-        }
-        for (c in candles) {
-            val y = c.y + sin(time * 0.8f + c.phase) * 0.15f + 0.78f
-            val flick = 0.85f + 0.15f * sin(time * 13f + c.phase * 3f) * sin(time * 7f + c.phase)
-            put(c.x, y, c.z, 1f, 0.55f, 0.2f, 0.35f, 1.6f * flick)
-            put(c.x, y, c.z, 1f, 0.8f, 0.45f, 0.9f, 0.32f * flick)
-            put(c.x, y + 0.03f, c.z, 1f, 0.97f, 0.85f, 1f, 0.14f)
-            glowCount += 3
-        }
-        val total = fb.position() / 8
-        if (total == 0) { GLES30.glDepthMask(true); return }
-        fb.position(0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, particleVbo)
-        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, total * 32, fb)
-        particleProg.use()
-        particleProg.mat4("uVP", vp)
-        particleProg.f("uScale", height * proj[5] / 2f)
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 32, 0)
-        GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, 32, 12)
-        GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 1, GLES30.GL_FLOAT, false, 32, 28)
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glDepthMask(false)
-        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        if (dustCount > 0) GLES30.glDrawArrays(GLES30.GL_POINTS, 0, dustCount)
-        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
-        if (total - dustCount > 0) GLES30.glDrawArrays(GLES30.GL_POINTS, dustCount, total - dustCount)
-        GLES30.glDepthMask(true)
-        GLES30.glDisable(GLES30.GL_BLEND)
+        r.beginMain(fp)
+        if (debugOff and 8 == 0) drawStatues(r.stoneSkin, false)
+        drawChunks(r.stoneRigid, false)
+        if (debugOff and 4 == 0) drawHall(r.stoneRigid, false)
+        drawPebbles(r.stoneInst, false, pebbles)
+        if (debugOff and 2 == 0) r.drawFloor(fp, FLOOR_COL, w.occluders, w.frameHalf)
+        if (debugOff and 1 == 0) r.drawSprites(fp, writeSprites(), w.frameHalf)
+        r.finish(fp)
     }
 }

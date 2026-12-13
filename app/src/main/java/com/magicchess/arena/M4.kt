@@ -106,3 +106,15 @@ object M4 {
         return inv
     }
 }
+
+fun M4.ortho(l: Float, r: Float, b: Float, t: Float, n: Float, f: Float): FloatArray {
+    val m = FloatArray(16)
+    m[0] = 2f / (r - l)
+    m[5] = 2f / (t - b)
+    m[10] = -2f / (f - n)
+    m[12] = -(r + l) / (r - l)
+    m[13] = -(t + b) / (t - b)
+    m[14] = -(f + n) / (f - n)
+    m[15] = 1f
+    return m
+}
