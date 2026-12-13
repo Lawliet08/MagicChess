@@ -234,7 +234,8 @@ fun sculptQueen(): Sculpt {
     // ---------------- cape from the shoulders to the floor
     val capeOuter = Revolve(v(0.0, 0.0, -0.035), prof(0.0, 0.0, 0.27, 0.0, 0.23, 0.3, 0.18, 0.65, 0.135, 0.95, 0.115, 1.03, 0.0, 1.05),
         radial = folds(9, 0.04, 29, 5.0), radialMax = 0.04, ex = 1.05, ez = 0.85)
-    val cape = Shell(capeOuter, 0.009).and(Field(v(-0.4, -0.01, -0.5), v(0.4, 1.1, 0.06)) { _, _, z -> z + 0.03 }, 0.01)
+    // the front edge sits well behind the arms above the hips, so the arms can lift without dragging cloth
+    val cape = Shell(capeOuter, 0.009).and(Field(v(-0.4, -0.01, -0.5), v(0.4, 1.1, 0.06)) { _, y, z -> z + 0.03 + 0.05 * smoothstep(0.35, 0.65, y) }, 0.01)
         .and(Field(v(-0.4, -0.01, -0.5), v(0.4, 1.1, 0.4)) { x, y, _ -> 0.008 - y + 0.008 * sin(x * 30.0) }, 0.004)
     sc.add("chest", Mat.CLOTH, cape, 0.008, hangWeights(sc, "chest", "pelvis", 0.95, 0.4))
 

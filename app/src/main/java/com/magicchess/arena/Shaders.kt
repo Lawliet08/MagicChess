@@ -723,7 +723,7 @@ void main() {
     c = aces(c);
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(l), c, uSat);
-    c *= mix(vec3(0.9, 0.98, 1.1), vec3(1.07, 1.0, 0.9), smoothstep(0.05, 0.6, l));
+    c *= mix(vec3(0.9, 0.98, 1.1), vec3(1.035, 1.0, 0.95), smoothstep(0.05, 0.6, l));
     c = mix(c, c * c * (3.0 - 2.0 * c), 0.42);
     c *= 1.0 - uVignette * smoothstep(0.1, 0.75, r2 * 1.7);
     c = pow(max(c, 0.0), vec3(1.0 / 2.2));

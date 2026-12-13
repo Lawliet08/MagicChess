@@ -1,10 +1,10 @@
 # ✦ Magic Chess ✦
 
-Wizard's-chess for Android: the pieces are **living stone statues** that march across a candle-lit hall
-and fight each other. Every capture is a battle: the attacker advances and strikes, and its victim
-**shatters into rubble** that tumbles across the board.
+Wizard's-chess for Android. The pieces are **sculpted stone statues** standing in a moonlit, ruined hall,
+and every capture is a fight. The attacker marches over and strikes, cracks of light race through the
+victim, and it **bursts into rubble** that tumbles across the board.
 
-![Battle frames: opening, knight cleaving a pawn, queen's arcane bolt, checkmate](docs/screenshots.png)
+![Battle frames: the white army, a knight cutting down a pawn, the queen's lightning, a rook's body slam, a spear thrust, and the checkmated king crumbling](docs/screenshots.png)
 
 ## Download
 
@@ -14,31 +14,50 @@ with a debug key: it's for sideloading, not the Play Store.
 
 ## The armies
 
-| Piece  | Statue                                | How it fights                                   |
-|--------|---------------------------------------|-------------------------------------------------|
-| Pawn   | Helmeted soldier with spear and shield | Spear thrust                                    |
-| Knight | Horse with a sword-wielding rider     | Leaps over the board, rears up and cleaves      |
-| Bishop | Robed sage with a staff and tome      | Overhead staff smite                            |
-| Rook   | Living tower with glowing eyes        | Lumbers forward and slams its whole body down   |
-| Queen  | Sorceress with crown and scepter      | Casts an arcane bolt from range                 |
-| King   | Crowned warlord with a greatsword     | Royal cleave                                    |
+| Piece  | Statue                                                             | How it fights                                                   |
+|--------|--------------------------------------------------------------------|-----------------------------------------------------------------|
+| Pawn   | Footman in a nasal helm and mail, with spear and round shield      | Winds up and drives the spear through                           |
+| Knight | Great-helmed rider on an armoured warhorse, kite shield and sword  | Leaps over the board, rears up and crashes down on its victim   |
+| Bishop | Hooded priest with a crozier and a heavy tome                      | Strikes the floor with the staff; fire races out and erupts     |
+| Rook   | Living siege tower of ashlar blocks, embers glowing in its slits   | Rocks back and slams its whole mass down, shaking the floor     |
+| Queen  | Sorceress with a spiked crown, standing collar and crystal sceptre | Hurls forked lightning from range                               |
+| King   | Bearded warrior king in a fur-collared cloak, with a greatsword    | Overhead cleave that sends out a shockwave                      |
 
-White statues are ivory marble with gold; Black are veined obsidian with silver. The defender turns to
-face its attacker and raises its guard before the blow lands. At checkmate the losing king topples
-and shatters while the winning army raises its weapons under fireworks.
+White is pale, weathered marble with gold leaf and cold blue light in its cracks. Black is dark basalt
+with bronze trim and ember-orange fire inside. At checkmate the losing king sinks to his knees and
+crumbles while the winning army raises its weapons.
+
+## How it's made
+
+- **Sculpted statues.** Each piece is sculpted in code as a signed-distance field by
+  [`tools/statue-baker`](tools/statue-baker): faces, beards, cloth folds, mail, masonry and chipped edges.
+  The baker meshes each one at about half a million triangles, decimates it to 9–14k-triangle and
+  3–4.5k-triangle levels of detail, and bakes in ambient occlusion, cavity, materials and bone weights.
+  Every statue is also pre-fractured into a few dozen chunks for shattering. The baked models ship in
+  `app/src/main/assets/models`.
+- **Rendering** (OpenGL ES 3.0): GPU-skinned statues and weathered-stone shading, with veins, grime in
+  the crevices, dust on top, pitting and worn gilding. Lighting uses soft shadow maps, moonlight
+  through the hall and flickering braziers. The image is HDR with MSAA, bloom, filmic tone mapping,
+  film grain, vignette and a touch of chromatic aberration.
+- **Animation**: skeletal key poses for every piece, walk cycles with footfalls, a trotting horse and a
+  hopping tower. Statues breathe while idle and turn to watch a fight. Blows land with hit-stop, camera
+  shake and a flash. Cracks spread through the victim before it bursts into tumbling rubble, pebbles
+  and dust.
+- **Battle camera**: frames every duel over the fighter's shoulder. It picks the angle that keeps both
+  statues on screen and not hidden behind the others, and brings the camera in close for promotions and
+  checkmate.
 
 ## Features
 
-- Real-time 3D (OpenGL ES 3.0): procedural statues, marble shading, flickering floating candles,
-  dust, sparks and debris physics, and a battle camera that swoops in on every fight.
 - Drag to circle the battlefield, pinch to zoom, **⟲ View** to reset.
-- Full chess rules: castling (king and rook march together), en passant, promotion (the pawn
-  transfigures in a burst of magic), check, checkmate, stalemate, the fifty-move rule, threefold
-  repetition and insufficient material.
-- Enchanted-army AI at three levels (Apprentice, Adept, Archmage), or Army vs Army pass-and-play,
-  where the camera swings to the side to move.
-- Undo, captured-piece trays with material balance, a move log, and battle cries on every capture.
-- Battle sounds synthesized in code: grinding stone, sword swings, shattering rubble, spell bolts.
+- Full chess rules: castling (king and rook march together), en passant, promotion (the pawn cracks
+  apart and a new statue rises from the dust), check, checkmate, stalemate, the fifty-move rule,
+  threefold repetition and insufficient material.
+- AI at three levels (Apprentice, Adept, Archmage), or two-player pass-and-play, where the camera
+  swings to the side to move.
+- Undo, captured-piece trays with material balance, and a move log.
+- Sounds synthesized in code: grinding stone, footsteps, sword swings, impacts, cracking, crumbling
+  rubble and lightning.
 
 ## Building
 
@@ -51,28 +70,50 @@ Requires JDK 17+ and the Android SDK (platform 35).
 The APK is written to `app/build/outputs/apk/release/app-release.apk`. GitHub Actions
 (`.github/workflows/build-apk.yml`) builds it on every push.
 
-### Previewing the 3D scene without a phone
+### Re-baking the statues
 
-`tools/scene-preview` runs the game's actual `Scene` code on desktop OpenGL ES (Mesa + LWJGL) and saves
-frames of scripted battles to `tools/scene-preview/out/`. On Linux, with Mesa's EGL/GLES libraries
-installed:
+The baked models are committed, so this is only needed after changing a sculpt. Bake every statue and
+the hall props, or name the ones to bake (`pawn rook knight bishop queen king board`):
 
 ```bash
-EGL_PLATFORM=surfaceless ./gradlew -p tools/scene-preview run
+./gradlew -p tools/statue-baker run --args="all"
 ```
+
+Models are written to `app/src/main/assets/models`. Preview renders, bone-weight maps and fracture
+maps go to `tools/statue-baker/out/`. Each statue takes around 15–30 seconds.
+
+### Previewing the 3D scene without a phone
+
+`tools/scene-preview` runs the game's actual `Scene` and renderer code on desktop OpenGL ES (Mesa and
+LWJGL). It saves frames of scripted battles to `tools/scene-preview/out/`. On Linux, with Mesa's
+EGL/GLES libraries installed:
+
+```bash
+EGL_PLATFORM=surfaceless ./gradlew -p tools/scene-preview run --args="overview knight queen defeat"
+```
+
+The scenarios are `overview`, `pawn`, `knight`, `bishop`, `rook`, `queen`, `king`, `castle`, `promo`,
+`walk` and `defeat`. Add `land` to render in landscape.
 
 ## Project layout
 
 ```
 app/src/main/java/com/magicchess/
-  engine/            chess rules, game history, alpha-beta AI
-  arena/Scene.kt     3D scene: statues, battle choreography, debris, particles, camera
-  arena/StatueModels.kt  procedurally sculpted statues, board and candles
-  arena/MeshBuilder.kt   lathe/sphere/box/tube geometry builder
-  arena/Gl.kt        shaders and GL helpers
-  arena/ArenaView.kt GLSurfaceView, touch (tap / orbit / pinch)
-  ui/                menu, game screen and HUD, synthesized sound
-tools/scene-preview/ desktop renderer for checking visuals
+  engine/              chess rules, game history, alpha-beta AI
+  arena/Scene.kt       battle choreography, camera, effects and draw order
+  arena/Renderer.kt    render targets, shadow, bloom and composite passes
+  arena/Shaders.kt     GLSL: stone, floor, sprites and post-processing
+  arena/Rig.kt         skeletons, pose blending and skinning
+  arena/Poses.kt       hand-authored key poses for every piece
+  arena/Assets.kt      loader for the baked .mcm models
+  arena/World.kt       the hall: board tiles, frame, braziers, columns and rocks
+  arena/Fx.kt          particles, rubble and debris physics
+  arena/Gl.kt, M4.kt   GL helpers and matrix math
+  arena/ArenaView.kt   GLSurfaceView and touch (tap / orbit / pinch)
+  ui/                  menu, game screen and HUD, synthesized sound
+app/src/main/assets/models/  baked statues and hall props
+tools/statue-baker/          offline sculpting, meshing, baking and fracturing
+tools/scene-preview/         desktop renderer for checking visuals
 ```
 
 Move generation is checked against standard perft counts in `app/src/test`.

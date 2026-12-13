@@ -109,6 +109,11 @@ class StatueModel(val type: Int, val data: ModelData) {
         Piece.PAWN -> 0.17f; Piece.KNIGHT -> 0.27f; Piece.ROOK -> 0.27f
         Piece.BISHOP -> 0.2f; Piece.QUEEN -> 0.22f; else -> 0.24f
     }
+    /** Height of the figure itself, leaving out a spear or staff raised above it. */
+    val body = height * when (type) {
+        Piece.PAWN -> 0.73f; Piece.KNIGHT -> 0.84f; Piece.BISHOP -> 0.8f
+        Piece.QUEEN -> 0.93f; Piece.KING -> 0.95f; else -> 1f
+    }
 }
 
 /** Stone finish of one army. */
@@ -148,6 +153,7 @@ class Statue(val model: StatueModel, val color: Int, var x: Float, var z: Float)
     val wear = rnd(0.8f, 1.1f)
     val noiseOfs = floatArrayOf(rnd(0f, 20f), rnd(0f, 20f), rnd(0f, 20f))
     val height: Float get() = model.height * scale
+    val body: Float get() = model.body * scale
 
     /** Rest-space coordinates of a world point, ignoring the pose. */
     fun restPoint(wx: Float, wy: Float, wz: Float, out: FloatArray) {
@@ -168,14 +174,16 @@ class Scene(var listener: SceneListener) {
 
     companion object {
         private const val DEFAULT_PITCH = 0.8f
+        /** Fractions of a statue's body height the battle camera wants to see: legs and chest. */
+        private val AIMS = floatArrayOf(0.3f, 0.65f)
         private val FILES = mapOf(
             Piece.PAWN to "pawn.mcm", Piece.KNIGHT to "knight.mcm", Piece.BISHOP to "bishop.mcm",
             Piece.ROOK to "rook.mcm", Piece.QUEEN to "queen.mcm", Piece.KING to "king.mcm",
         )
         val WHITE_LOOK = TeamLook(
-            albedo = floatArrayOf(0.5f, 0.48f, 0.44f), vein = floatArrayOf(0.27f, 0.255f, 0.235f, 0.4f),
-            grime = floatArrayOf(0.075f, 0.064f, 0.05f), dust = floatArrayOf(0.44f, 0.42f, 0.38f),
-            fresh = floatArrayOf(0.68f, 0.66f, 0.62f), gild = floatArrayOf(1.0f, 0.7f, 0.3f),
+            albedo = floatArrayOf(0.5f, 0.49f, 0.47f), vein = floatArrayOf(0.26f, 0.255f, 0.25f, 0.4f),
+            grime = floatArrayOf(0.07f, 0.065f, 0.058f), dust = floatArrayOf(0.44f, 0.43f, 0.41f),
+            fresh = floatArrayOf(0.68f, 0.67f, 0.65f), gild = floatArrayOf(1.0f, 0.7f, 0.3f),
             ember = floatArrayOf(0.55f, 0.95f, 2.6f), speck = 0.12f, wrap = 0.3f, roughK = 1f,
         )
         val BLACK_LOOK = TeamLook(
@@ -588,7 +596,7 @@ class Scene(var listener: SceneListener) {
         val pitch = 0.55f
         val portrait = viewW < viewH
         val near = (2.9f + sep * 0.45f) * (if (portrait) 1f else 0.88f)
-        val targets = arrayOf(floatArrayOf(ax, az, a.height * 0.55f, a.model.radius), floatArrayOf(v.x, v.z, v.height * 0.55f, v.model.radius))
+        val targets = arrayOf(floatArrayOf(ax, az, a.model.radius, a.body), floatArrayOf(v.x, v.z, v.model.radius, v.body))
         val fighters = arrayOf(floatArrayOf(ax, az, a.height, a.model.radius), floatArrayOf(v.x, v.z, v.height, v.model.radius))
         var best = Float.MAX_VALUE
         var bestYaw = base; var bestDist = near; var bestX = (ax + v.x) * 0.5f; var bestZ = (az + v.z) * 0.5f
@@ -645,16 +653,16 @@ class Scene(var listener: SceneListener) {
     }
 
     /**
-     * How much bystanders would hide the targets (x, z, aim height, radius) from a camera orbiting the
-     * focus at (yaw, pitch, dist). The targets also hide each other.
+     * How much other statues would hide the targets (x, z, radius, body height) from a camera orbiting the
+     * focus at (yaw, pitch, dist), sighting each target's legs and chest. The targets also hide each other.
      */
     private fun occlusion(fx: Float, fz: Float, yaw: Float, pitch: Float, dist: Float,
                           targets: Array<FloatArray>, a: Statue?, v: Statue?): Float {
         val cp = cos(pitch)
         val ex = fx + dist * sin(yaw) * cp; val ey = 0.5f + dist * sin(pitch); val ez = fz + dist * cos(yaw) * cp
         var score = 0f
-        for ((k, tg) in targets.withIndex()) {
-            val dx = tg[0] - ex; val dy = tg[2] - ey; val dz = tg[1] - ez
+        for ((k, tg) in targets.withIndex()) for (aim in AIMS) {
+            val dx = tg[0] - ex; val dy = tg[3] * aim - ey; val dz = tg[1] - ez
             val hl2 = dx * dx + dz * dz
             fun test(ox: Float, oz: Float, r: Float, h: Float) {
                 val t = (((ox - ex) * dx + (oz - ez) * dz) / hl2).coerceIn(0f, 0.97f)
@@ -665,11 +673,11 @@ class Scene(var listener: SceneListener) {
             }
             for (s in statues) {
                 if (s == null || s === a || s === v) continue
-                test(s.x, s.z, s.model.radius + 0.08f, s.height + 0.05f)
+                test(s.x, s.z, s.model.radius + 0.08f, s.body + 0.05f)
             }
-            for ((j, o) in targets.withIndex()) if (j != k) test(o[0], o[1], o[3] + 0.06f, o[2] / 0.55f)
+            for ((j, o) in targets.withIndex()) if (j != k) test(o[0], o[1], o[2] + 0.06f, o[3] + 0.03f)
         }
-        return score
+        return score / AIMS.size
     }
 
     private fun stopDistance(t: Int) = when (t) {
@@ -1092,7 +1100,7 @@ class Scene(var listener: SceneListener) {
         battle = true
         battleX = s.x; battleY = 0.55f; battleZ = s.z; battlePitch = pitch
         battleDist = if (viewW < viewH) dist else dist * 0.85f
-        val tg = arrayOf(floatArrayOf(s.x, s.z, s.height * 0.6f, s.model.radius))
+        val tg = arrayOf(floatArrayOf(s.x, s.z, s.model.radius, s.body))
         var best = Float.MAX_VALUE
         for (off in floatArrayOf(0.55f, -0.55f, 0.9f, -0.9f, 0.2f, -0.2f)) {
             val yaw = base + off
@@ -1431,7 +1439,7 @@ class Scene(var listener: SceneListener) {
         val lv = M4.lookAt(fp.sunDir[0] * 20f, fp.sunDir[1] * 20f, fp.sunDir[2] * 20f, 0f, 0f, 0f)
         val lp = M4.ortho(-7.6f, 7.6f, -7.6f, 7.6f, 4f, 40f)
         System.arraycopy(M4.mul(lp, lv), 0, fp.lightVP, 0, 16)
-        fp.sky[0] = 0.056f; fp.sky[1] = 0.07f; fp.sky[2] = 0.108f
+        fp.sky[0] = 0.064f; fp.sky[1] = 0.08f; fp.sky[2] = 0.124f
         fp.ground[0] = 0.03f; fp.ground[1] = 0.024f; fp.ground[2] = 0.02f
 
         // brazier fire
@@ -1439,8 +1447,8 @@ class Scene(var listener: SceneListener) {
         for (i in 0 until 4) {
             val b = w.braziers[i]
             val fl = 0.82f + 0.12f * sin(realTime * 9.1f + i * 2f) + 0.08f * sin(realTime * 23.7f + i * 5f)
-            fp.ptPos[i * 4] = b[0]; fp.ptPos[i * 4 + 1] = b[1] + 0.25f; fp.ptPos[i * 4 + 2] = b[2]; fp.ptPos[i * 4 + 3] = 0.16f
-            fp.ptCol[i * 3] = 4.0f * fl; fp.ptCol[i * 3 + 1] = 1.9f * fl; fp.ptCol[i * 3 + 2] = 0.78f * fl
+            fp.ptPos[i * 4] = b[0]; fp.ptPos[i * 4 + 1] = b[1] + 0.25f; fp.ptPos[i * 4 + 2] = b[2]; fp.ptPos[i * 4 + 3] = 0.22f
+            fp.ptCol[i * 3] = 3.0f * fl; fp.ptCol[i * 3 + 1] = 1.5f * fl; fp.ptCol[i * 3 + 2] = 0.68f * fl
         }
         fp.fog[0] = 0.016f; fp.fog[1] = 0.02f; fp.fog[2] = 0.031f; fp.fog[3] = 0.04f
         fp.fogH[0] = Ground.FLOOR; fp.fogH[1] = 1.4f; fp.fogH[2] = 0.22f; fp.fogH[3] = 0.035f
