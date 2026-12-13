@@ -74,6 +74,9 @@ crumbles while the winning army raises its weapons.
   steer clear of repetitions when they're winning.
 - Two players on one phone. The board either turns to face the side to move, or stays still in a top
   view with White at the bottom.
+- Games are saved after every move. Leave the board with Back or **Menu**, or let Android close the
+  app in the background, and **Continue** on the menu picks the game up where it was. Starting a new
+  game asks first while one is in progress.
 - A quiet HUD: each player's name lights up on their move, and only check and checkmate are announced.
   Undo, captured-piece trays with material balance, and a one-line move log.
 - Sounds synthesized in code: grinding stone, footsteps, sword swings, clashing steel, impacts,

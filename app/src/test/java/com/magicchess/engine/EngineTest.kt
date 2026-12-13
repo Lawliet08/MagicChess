@@ -72,6 +72,27 @@ class EngineTest {
     }
 
     @Test
+    fun savedMovesReplay() {
+        // en passant, under-promotion, a promotion with capture, and castling
+        val uci = listOf(
+            "e2e4", "a7a6", "e4e5", "d7d5", "e5d6", "a6a5", "d6c7", "a5a4",
+            "c7b8n", "a4a3", "g1f3", "a3b2", "f1e2", "b2a1q", "e1g1",
+        )
+        val g = Game.fromUci(uci)
+        assertEquals(uci, g.uciMoves())
+        assertEquals(Piece.KNIGHT, g.pos.board[57]) // b8
+        assertEquals(-Piece.QUEEN, g.pos.board[0]) // a1
+        assertEquals(Piece.KING, g.pos.board[6]) // g1
+        assertEquals(Piece.ROOK, g.pos.board[5]) // f1
+        assertEquals(0, g.pos.board[35]) // d5: taken en passant
+        assertEquals(3, g.capturedPieces(Piece.BLACK).size)
+        assertEquals(2, g.capturedPieces(Piece.WHITE).size)
+        assertEquals(Piece.BLACK, g.pos.side)
+        // a damaged save loads up to the first move that is not legal
+        assertEquals(2, Game.fromUci(listOf("e2e4", "e7e5", "e1e3", "d2d4")).moves.size)
+    }
+
+    @Test
     fun deepSearchFindsMateInTwo() {
         // White Kc8, Ra1, Pb6; Black Ka8, Bb8, Pa7, Pb7. 1. Ra6! bxa6 2. b7#, and any bishop move allows Rxa7#.
         val b = IntArray(64)

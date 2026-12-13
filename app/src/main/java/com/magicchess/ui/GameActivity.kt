@@ -3,6 +3,7 @@ package com.magicchess.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +31,9 @@ class GameActivity : Activity(), ArenaCallbacks {
         const val EXTRA_LEVEL = "level"
         const val EXTRA_HUMAN = "human"
         const val EXTRA_TOP_VIEW = "top_view"
+        // pick up the saved game instead of starting a new one
+        const val EXTRA_RESUME = "resume"
+        private const val STATE_GAME = "game"
         // settings kept between games
         const val PREF_SAVER = "saver"
         const val PREF_TOP_VIEW = "top_view"
@@ -47,6 +51,7 @@ class GameActivity : Activity(), ArenaCallbacks {
     private lateinit var moveLog: TextView
     private lateinit var banner: TextView
     private lateinit var soundBtn: Button
+    private lateinit var prefs: SharedPreferences
 
     private val sfx by lazy { SoundFx() }
     private val main = Handler(Looper.getMainLooper())
@@ -73,10 +78,23 @@ class GameActivity : Activity(), ArenaCallbacks {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_game)
-        vsAi = intent.getBooleanExtra(EXTRA_MODE_AI, true)
-        level = intent.getIntExtra(EXTRA_LEVEL, 2).coerceIn(0, ChessAI.LEVELS.size - 1)
-        human = intent.getIntExtra(EXTRA_HUMAN, Piece.WHITE)
-        fixedView = !vsAi && intent.getBooleanExtra(EXTRA_TOP_VIEW, false)
+        prefs = getSharedPreferences("magicchess", Context.MODE_PRIVATE)
+        // Android rebuilt this screen (it closed the app in the background, say): carry on where it was.
+        // Continue on the menu: pick up the saved game.
+        val saved = SavedGame.decode(savedInstanceState?.getString(STATE_GAME))
+            ?: if (intent.getBooleanExtra(EXTRA_RESUME, false)) SavedGame.load(prefs) else null
+        if (saved != null) {
+            vsAi = saved.vsAi
+            level = saved.level
+            human = saved.human
+            // the view is a viewing choice, not part of the game: take the one set on the menu now
+            fixedView = !vsAi && prefs.getBoolean(PREF_TOP_VIEW, false)
+        } else {
+            vsAi = intent.getBooleanExtra(EXTRA_MODE_AI, true)
+            level = intent.getIntExtra(EXTRA_LEVEL, 2).coerceIn(0, ChessAI.LEVELS.size - 1)
+            human = intent.getIntExtra(EXTRA_HUMAN, Piece.WHITE)
+            fixedView = !vsAi && intent.getBooleanExtra(EXTRA_TOP_VIEW, false)
+        }
         ai = ChessAI.forLevel(level)
 
         arena = findViewById(R.id.arena)
@@ -89,7 +107,6 @@ class GameActivity : Activity(), ArenaCallbacks {
         soundBtn = findViewById(R.id.btnSound)
         arena.callbacks = this
 
-        val prefs = getSharedPreferences("magicchess", Context.MODE_PRIVATE)
         arena.batterySaver = prefs.getBoolean(PREF_SAVER, false)
         sfx.enabled = prefs.getBoolean("sound", true)
         updateSoundLabel()
@@ -100,13 +117,14 @@ class GameActivity : Activity(), ArenaCallbacks {
             val side = viewerSide()
             arena.run { resetCamera(side) }
         }
+        // leaving keeps the game (see saveGame): Continue on the menu picks it up again
         findViewById<Button>(R.id.btnMenu).setOnClickListener { finish() }
         soundBtn.setOnClickListener {
             sfx.enabled = !sfx.enabled
             prefs.edit().putBoolean("sound", sfx.enabled).apply()
             updateSoundLabel()
         }
-        newGame()
+        startGame(saved?.let { Game.fromUci(it.moves) } ?: Game())
     }
 
     override fun onResume() {
@@ -117,6 +135,12 @@ class GameActivity : Activity(), ArenaCallbacks {
     override fun onPause() {
         super.onPause()
         arena.onPause()
+        saveGame()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_GAME, snapshot().encode())
     }
 
     override fun onDestroy() {
@@ -210,16 +234,19 @@ class GameActivity : Activity(), ArenaCallbacks {
 
     // ----------------------------------------------------------------- game flow
 
-    private fun newGame() {
+    private fun newGame() = startGame(Game())
+
+    /** Sets up the board for [g]: a new game, or a saved one picked up again. */
+    private fun startGame(g: Game) {
         generation++
         thinking = false
         animating = false
         ended = false
-        game = Game()
+        game = g
         selected = -1
         targets = emptyList()
-        val board = game.pos.board.copyOf()
-        val side = if (vsAi) human else Piece.WHITE
+        val board = g.pos.board.copyOf()
+        val side = viewerSide()
         val top = fixedView
         arena.run {
             overhead = top
@@ -228,7 +255,17 @@ class GameActivity : Activity(), ArenaCallbacks {
         }
         pushHighlights()
         refresh()
-        maybeAiMove()
+        saveGame()
+        val st = g.status()
+        if (st != GameStatus.ONGOING) gameOver(st) else maybeAiMove()
+    }
+
+    private fun snapshot() = SavedGame(vsAi, level, human, game.uciMoves())
+
+    /** Keeps the game after every change, so leaving the board never loses it. A finished game is dropped. */
+    private fun saveGame() {
+        if (game.moves.isEmpty() || game.status() != GameStatus.ONGOING) SavedGame.clear(prefs)
+        else snapshot().store(prefs)
     }
 
     private fun playerName(color: Int): String {
@@ -242,6 +279,7 @@ class GameActivity : Activity(), ArenaCallbacks {
         if (ended) return
         val before = game.pos
         game.play(m)
+        saveGame()
         selected = -1
         targets = emptyList()
         animating = true
@@ -306,6 +344,7 @@ class GameActivity : Activity(), ArenaCallbacks {
             game.undo()
             while (game.moves.isNotEmpty() && game.pos.side != human) game.undo()
         } else game.undo()
+        saveGame()
         selected = -1
         targets = emptyList()
         val board = game.pos.board.copyOf()
@@ -341,6 +380,7 @@ class GameActivity : Activity(), ArenaCallbacks {
 
     private fun gameOver(st: GameStatus) {
         ended = true
+        saveGame()
         refresh()
         val (title, msg) = when (st) {
             GameStatus.CHECKMATE -> {

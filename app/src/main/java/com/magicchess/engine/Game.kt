@@ -11,6 +11,21 @@ class Game {
 
     val pos: Position get() = positions.last()
 
+    companion object {
+        /** Replays a saved game. Stops at the first move that is not legal, so a damaged save still loads. */
+        fun fromUci(moves: List<String>): Game {
+            val g = Game()
+            for (u in moves) {
+                val m = g.pos.legalMoves().firstOrNull { it.uci() == u } ?: break
+                g.play(m)
+            }
+            return g
+        }
+    }
+
+    /** The moves so far in UCI form (e2e4, e7e8q), for saving. */
+    fun uciMoves(): List<String> = moves.map { it.uci() }
+
     fun play(m: Move) {
         val p = pos
         val captured = when {

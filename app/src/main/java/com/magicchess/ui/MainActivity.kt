@@ -1,10 +1,14 @@
 package com.magicchess.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
+import android.widget.TextView
 import com.magicchess.R
 import com.magicchess.engine.ChessAI
 import com.magicchess.engine.Piece
@@ -20,12 +24,15 @@ class MainActivity : Activity() {
     private lateinit var sideButtons: List<Button>
     private lateinit var viewButtons: List<Button>
     private lateinit var gfxButtons: List<Button>
+    private lateinit var prefs: SharedPreferences
+    private lateinit var continuePanel: View
+    private lateinit var continueInfo: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        val prefs = getSharedPreferences("magicchess", Context.MODE_PRIVATE)
+        prefs = getSharedPreferences("magicchess", Context.MODE_PRIVATE)
         level = prefs.getInt("level", DEFAULT_LEVEL).coerceIn(0, ChessAI.LEVELS.size - 1)
         side = prefs.getInt("side", Piece.WHITE).let { if (it in SIDES) it else Piece.WHITE }
         topView = prefs.getBoolean(GameActivity.PREF_TOP_VIEW, false)
@@ -52,20 +59,55 @@ class MainActivity : Activity() {
             }
         }
 
+        continuePanel = findViewById(R.id.continuePanel)
+        continueInfo = findViewById(R.id.continueInfo)
+        findViewById<Button>(R.id.btnContinue).setOnClickListener {
+            startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_RESUME, true))
+        }
         findViewById<Button>(R.id.btnStart).setOnClickListener {
             prefs.edit().putInt("level", level).putInt("side", side).apply()
-            val human = if (side == 0) (if (Random.nextBoolean()) Piece.WHITE else Piece.BLACK) else side
-            startActivity(Intent(this, GameActivity::class.java)
-                .putExtra(GameActivity.EXTRA_MODE_AI, true)
-                .putExtra(GameActivity.EXTRA_LEVEL, level)
-                .putExtra(GameActivity.EXTRA_HUMAN, human))
+            startNew {
+                val human = if (side == 0) (if (Random.nextBoolean()) Piece.WHITE else Piece.BLACK) else side
+                startActivity(Intent(this, GameActivity::class.java)
+                    .putExtra(GameActivity.EXTRA_MODE_AI, true)
+                    .putExtra(GameActivity.EXTRA_LEVEL, level)
+                    .putExtra(GameActivity.EXTRA_HUMAN, human))
+            }
         }
         findViewById<Button>(R.id.btnTwoPlayers).setOnClickListener {
-            startActivity(Intent(this, GameActivity::class.java)
-                .putExtra(GameActivity.EXTRA_MODE_AI, false)
-                .putExtra(GameActivity.EXTRA_TOP_VIEW, topView))
+            startNew {
+                startActivity(Intent(this, GameActivity::class.java)
+                    .putExtra(GameActivity.EXTRA_MODE_AI, false)
+                    .putExtra(GameActivity.EXTRA_TOP_VIEW, topView))
+            }
         }
         refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showSavedGame()
+    }
+
+    /** The Continue panel shows only while there is a game to pick up. */
+    private fun showSavedGame() {
+        val saved = SavedGame.load(prefs)
+        continuePanel.visibility = if (saved == null) View.GONE else View.VISIBLE
+        continueInfo.text = saved?.describe() ?: ""
+    }
+
+    /** A new game replaces the saved one, so ask first. */
+    private fun startNew(start: () -> Unit) {
+        if (SavedGame.load(prefs) == null) {
+            start()
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Start a new game?")
+            .setMessage("The game in progress will be lost.")
+            .setPositiveButton("New game") { _, _ -> start() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refresh() {
